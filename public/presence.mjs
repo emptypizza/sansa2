@@ -1,7 +1,8 @@
 const UPDATE_INTERVAL = 90;
+const resume = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected }) {
-  const query = new URLSearchParams({ id });
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe }) {
+  const query = new URLSearchParams({ id, resume });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
   if (region !== undefined) query.set('region', region);
@@ -74,6 +75,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   stream.addEventListener('occupancy', ({ data }) => {
     onOccupancy?.(JSON.parse(data));
   });
+  stream.addEventListener('cafe', ({ data }) => { onCafe?.(JSON.parse(data)); });
   stream.addEventListener('capacity', ({ data }) => {
     stream.close();
     onOccupancy?.([{ room, region, instance, count: JSON.parse(data).limit }]);
@@ -84,17 +86,33 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     activeRequest?.abort();
     onPeers?.([]);
     onOccupancy?.([]);
+    onCafe?.(undefined);
     setStatus('offline');
   });
 
   return {
-    send({ x, z, angle = 0, action = 'idle', seat = null }) {
+    send({ x, z, angle = 0, action = 'idle', seat = null, bows = 0 }) {
       if (closed) return;
       if (latestPlayer?.x === x && latestPlayer.z === z &&
-          latestPlayer.angle === angle && latestPlayer.action === action && latestPlayer.seat === seat) return;
-      latestPlayer = { x, z, angle, action, seat };
+          latestPlayer.angle === angle && latestPlayer.action === action && latestPlayer.seat === seat && latestPlayer.bows === bows) return;
+      latestPlayer = { x, z, angle, action, seat, bows };
       pending = true;
       scheduleUpdate();
+    },
+    async coffee(action, kind) {
+      const session = token;
+      if (!session || closed) return { error: 'offline' };
+      try {
+        const response = await fetch('/api/cafe', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action, kind }),
+        });
+        const result = await response.json();
+        if (closed || token !== session) return { error: 'offline' };
+        if (result.coffee) onCafe?.(result.coffee);
+        return result;
+      } catch { return { error: 'offline' }; }
     },
     close() {
       if (closed) return;

@@ -107,6 +107,38 @@ select { background: #3f4536; border: 1px solid #f7f4d63b; border-radius: 10px; 
 .room-grid button:disabled { opacity: .58; cursor: default; }
 .visitors { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(100px, 1fr)); gap: 6px; }
 .visitors li { padding: 8px 10px; border-radius: 12px; background: #f7f4d610; }
+.panel:has([data-cafe-menu]) { position: fixed; inset: auto 0 calc(var(--bottom) + 75px); margin: 0 auto; width: min(412px, calc(100vw - 24px)); border-radius: 24px; }
+.panel:has([data-cafe-menu]) .panel-header { padding-bottom: 4px; }
+.panel:has([data-cafe-menu]) .panel-content { padding-bottom: 14px; }
+.coffee-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px; }
+.coffee-choices button { min-height: 88px; padding: 8px 4px; display: grid; justify-items: center; align-content: center; gap: 4px; border: 1px solid #fcfaf547; border-radius: 18px; background: #4162723f; }
+.coffee-choices button[aria-pressed=true] { background: linear-gradient(135deg, #598eb191, #20587ecf); color: #fff; }
+.coffee-choices button span { font-size: 15px; }
+.coffee-choices button b { font-size: 13px; }
+.coffee-choices button small { font-size: 10px; color: #f5f3ed; }
+[data-cafe-menu] p { margin: 10px 0; font-size: 12px; }
+[data-cafe-menu] p:empty, [data-cafe-invite] p:empty { display: none; }
+.coffee-primary { display: block; width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #85b7d571; border-radius: 24px; background: linear-gradient(110deg, #2870a7d1, #1d527ba6); color: #fff; }
+.coffee-primary:hover { background: #336e9b; }
+.coffee-primary:disabled { background: #fbf5e40c; border-color: #f7f4d62c; color: #fcfaee89; cursor: default; }
+#coffee-take { width: 100%; margin-top: 7px; }
+#coffee-progress { width: 100%; height: 6px; margin: 0 0 10px; accent-color: #a3bed2; }
+.coffee-visual { position: relative; height: min(132px, 25dvh); width: 100%; margin-top: 4px; }
+.panel:has([data-cafe-invite]) { width: min(360px, calc(100vw - 18px)); max-height: calc(100dvh - 22px); border-radius: 24px; }
+.panel:has([data-cafe-invite]) .panel-content { max-height: calc(100dvh - 84px); padding-bottom: 13px; }
+.invite-card { color: #324335; overflow: hidden; border-radius: 15px; background: #eeece3; }
+.invite-card img { display: block; width: 100%; height: auto; aspect-ratio: 1; object-fit: cover; }
+.invite-card > div { padding: 16px min(6vw, 20px) 16px; }
+.invite-card small { font-size: 9px; letter-spacing: .06em; }
+.invite-card h3 { margin: 5px 0 9px; font-size: 23px; }
+.invite-card textarea { resize: none; display: block; width: 100%; padding: 3px 0; font: inherit; line-height: 1.5; border: 0; background: transparent; color: #40533e; }
+.invite-card textarea:focus-visible { outline-color: #819875; }
+.invite-card textarea::placeholder, #invite-length { color: #65735e; }
+.invite-card b, #invite-length { display: block; font-size: 10px; }
+.invite-card b { margin-top: 8px; }
+.invite-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; margin: 10px 0 7px; }
+[data-cafe-invite] button:disabled { opacity: .62; cursor: default; }
+#invite-result { margin: 7px 0 0; }
 .beads-only .hud, .beads-only .action-area, .beads-only .hint { visibility: hidden; }
 .entry { z-index: 10; position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; padding: 24px; color: #4d5144; background: #eeece3; gap: 14px; }
 .entry h1 { margin: 0; font-weight: 500; font-size: 27px; letter-spacing: .19em; padding-left: .19em; }

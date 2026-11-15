@@ -2,6 +2,7 @@ import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
 import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './hall-layout.mjs';
 import { createPracticeVisual } from './practice.mjs';
+import { createCafePanel } from './cafe-panel.mjs';
 
 const icons = {
   exit: '<path d="M13 4h7v16h-7M15 12H4m0 0 4-4m-4 4 4 4"/>',
@@ -64,7 +65,7 @@ document.querySelectorAll('[data-icon]').forEach((node) => setIcon(node, node.da
 const query = new URLSearchParams(location.search);
 const settings = savedSettings();
 const id = globalThis.crypto?.randomUUID?.() ?? `guest-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null };
+const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null, bows: 0 };
 let instance = Math.max(0, Math.min(CHANNEL_COUNT - 1, Number.parseInt(query.get('instance'), 10) || 0));
 const region = regions.includes(query.get('region')) ? query.get('region') : 'apac';
 let world;
@@ -87,6 +88,9 @@ let personalChant = false;
 let totalBeads = 0;
 let bowSession;
 let greetUntil = 0;
+let sipUntil = 0;
+let sipSeated = false;
+let cafeState;
 let near;
 let prayerActive = false;
 let toastTimer;
@@ -98,6 +102,10 @@ const revealedNames = new Map();
 const rejectedSeats = new Map();
 const pointers = new Map();
 const bounds = () => world?.bounds ?? { minX: -14, maxX: 14, minZ: -6.07, maxZ: 36 };
+const cafe = createCafePanel({
+  panel, showPanel, requestCoffee, notice: status,
+  soundVolume: () => sound && settings.effectsOn ? settings.effects / 100 : 0,
+});
 
 function point(id) {
   const fallback = points.find((item) => item.id === id);
@@ -132,6 +140,7 @@ function join() {
   peerList = [];
   revealedNames.clear();
   rejectedSeats.clear();
+  updateCafe(undefined);
   occupancy = [];
   connected = 'connecting';
   const url = new URL(location.href);
@@ -149,6 +158,7 @@ function join() {
       if (next === 'full') status('이 서버가 가득 찼어요. 다른 서버를 골라 주세요.');
     },
     onOccupancy(next) { occupancy = next; refreshRooms(); },
+    onCafe: updateCafe,
     onSeatRejected(seat) {
       if (player.seat !== seat) return;
       rejectedSeats.set(seat, performance.now() + 1800);
@@ -164,6 +174,38 @@ function join() {
     },
   });
   presence.send(player);
+}
+
+function updateCafe(next) {
+  cafeState = next;
+  cafe.update(next);
+  const stock = Object.values(next?.shared ?? {}).reduce((total, count) => total + count, 0);
+  world?.setCoffeeState?.(next?.held, stock);
+  const drink = byId('drink-coffee');
+  drink.hidden = !next?.held;
+  drink.disabled = Boolean(sipUntil);
+}
+
+function requestCoffee(action, kind) {
+  return presence?.coffee(action, kind) ?? Promise.resolve({ error: 'offline' });
+}
+
+function drinkCoffee() {
+  if (!cafeState?.held || sipUntil) return;
+  const connection = presence;
+  sipSeated = player.action === 'sit';
+  if (!sipSeated) { stopBowing(); stopTravel(); }
+  sipUntil = performance.now() + 1450;
+  byId('drink-coffee').disabled = true;
+  setTimeout(async () => {
+    if (connection !== presence) return;
+    const result = await requestCoffee('drink');
+    if (connection !== presence) return;
+    sipUntil = 0;
+    byId('drink-coffee').disabled = false;
+    if (result.error) cafe.showError(result.error);
+    else status('커피를 마시고 잠시 쉬어가요.');
+  }, 1450);
 }
 
 function changeSound(enabled) {
@@ -333,6 +375,7 @@ function resetPosition() {
   player.z = start.z;
   player.angle = Math.PI;
   player.action = 'idle';
+  sipUntil = 0;
   world?.setRoom?.('maru');
 }
 
@@ -441,6 +484,7 @@ function advanceBow(now) {
   if (session.phase !== 'active' && session.phase !== 'finish') return;
   const elapsed = now - session.started;
   if (elapsed >= BOW_DURATION) {
+    player.bows += 1;
     if (session.phase === 'finish') {
       stopBowing();
       if (session.greetAfter) greet();
@@ -544,21 +588,31 @@ function openPractice(mode) {
 
 function nearbyPlace() {
   const interact = byId('interact');
-  const available = [point('bell'), point('pagoda'), point('hall'), point('pond')];
+  const coffeeCounter = { ...point('cafe'), ...world.cafePickup };
+  const coffeeBench = world.cafeBenches?.find((bench) => Math.hypot(player.x - bench.x, player.z - bench.z) < 1.2);
+  const available = [coffeeCounter, point('bell'), point('pagoda'), point('hall'), point('pond')];
   const cushion = world?.nearestCushion?.(player.x, player.z);
-  const closest = available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < 1.4)
+  const closest = available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
+    ?? (coffeeBench ? { ...coffeeBench, id: 'cafe-bench' } : undefined)
     ?? (cushion?.distance < .85 ? point('hall') : undefined);
   near = closest;
   interact.hidden = !near || Boolean(bowSession);
   if (near) {
-    const label = player.action === 'sit' ? '자리에서 일어나기' : { bell: '범종 울리기', pagoda: '탑돌이', hall: '방석에 앉기', pond: '잠깐 앉기' }[near.id];
+    const seated = player.action === 'sit' || player.action === 'sip-sit';
+    const label = seated && ['hall', 'pond', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
+      bell: '범종 울리기', pagoda: '탑돌이', hall: '방석에 앉기', pond: '잠깐 앉기', cafe: '커피 내리기', 'cafe-bench': '앉아 쉬기',
+    }[near.id];
     if (interact.textContent !== label) interact.textContent = label;
   }
 }
 
 function interact() {
   if (!near) return;
-  if (near.id === 'bell') { audio.play('bell'); status('범종 소리가 산사에 울려 퍼져요.'); }
+  if (near.id === 'cafe') {
+    stopTravel();
+    if (Number.isFinite(near.angle)) player.angle = near.angle;
+    cafe.open();
+  } else if (near.id === 'bell') { audio.play('bell'); status('범종 소리가 산사에 울려 퍼져요.'); }
   else if (near.id === 'pagoda') {
     const center = world?.pagoda ?? { x: near.x - 1.6, z: near.z };
     const radius = center.radius ?? 2.86;
@@ -579,6 +633,10 @@ function interact() {
         player.z = cushion.z;
         player.angle = Math.PI;
         player.seat = cushion.id;
+      } else if (near.id === 'cafe-bench') {
+        player.x = near.x;
+        player.z = near.z;
+        player.angle = near.angle;
       }
       player.action = 'sit';
     }
@@ -668,7 +726,9 @@ function animate(now) {
       }
     }
   } else {
-    if (now < greetUntil) player.action = 'greet';
+    if (sipUntil && now < sipUntil) player.action = sipSeated ? 'sip-sit' : 'sip';
+    else if (player.action === 'sip-sit') player.action = 'sit';
+    else if (now < greetUntil) player.action = 'greet';
     else if (player.action !== 'sit') player.action = 'idle';
     advanceBow(now);
   }
@@ -709,6 +769,8 @@ function leave() {
   toggleChant(false);
   presence?.close();
   presence = undefined;
+  sipUntil = 0;
+  updateCafe(undefined);
   cancelAnimationFrame(frame);
   frame = undefined;
   byId('entry-message').textContent = '산사에서 잠깐 쉬었다 왔어요.';
@@ -804,6 +866,7 @@ window.addEventListener('pageshow', (event) => { if (event.persisted && frame) j
 
 byId('stop-travel').onclick = stopTravel;
 byId('interact').onclick = interact;
+byId('drink-coffee').onclick = drinkCoffee;
 byId('places').onclick = showMap;
 byId('rooms').onclick = showRooms;
 byId('settings').onclick = showSettings;

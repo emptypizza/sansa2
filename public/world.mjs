@@ -13,6 +13,7 @@ const boxGeometry = new THREE.BoxGeometry(1, 1, 1);
 const roundGeometry = new THREE.SphereGeometry(1, 24, 16);
 const lowSphere = new THREE.IcosahedronGeometry(1, 1);
 const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 20);
+const coffeeCupGeometry = new THREE.CylinderGeometry(1, 0.76, 1, 16);
 
 function material(color, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.82, ...extra });
@@ -496,13 +497,41 @@ function cushionGeometry() {
 }
 
 const HALL_ENTRANCE = { x: 0, z: 4.98 };
+const CAFE_ORIGIN = { x: 14.55, z: 13.86, yaw: -0.26 };
+const CAFE_DECK_HEIGHT = 0.30;
+const CAFE_PICKUP = { x: 14.03, z: 15.82, angle: Math.PI - 0.26 };
+const CAFE_BENCHES = [
+  { x: 11.49, z: 16.81, angle: 0.23 },
+  { x: 16.98, z: 16.58, angle: -0.26 }
+];
+
+function cafeSightlineX(x, z) {
+  const offsetX = x - CAFE_PICKUP.x;
+  const offsetZ = z - CAFE_PICKUP.z;
+  return offsetX > -4 && offsetX < 4.6 && offsetZ > -1.8 && offsetZ < 15 ? x + 9.1 : x;
+}
+
+function inCafeApron(x, z) {
+  return Math.hypot(x - CAFE_PICKUP.x, z - CAFE_PICKUP.z) < 4.25 || CAFE_BENCHES.some(bench => Math.hypot(x - bench.x, z - bench.z) < 2.3);
+}
+
+function cafeDeckHeight(x, z) {
+  const dx = x - CAFE_ORIGIN.x;
+  const dz = z - CAFE_ORIGIN.z;
+  const across = dx * Math.cos(CAFE_ORIGIN.yaw) - dz * Math.sin(CAFE_ORIGIN.yaw);
+  const depth = dx * Math.sin(CAFE_ORIGIN.yaw) + dz * Math.cos(CAFE_ORIGIN.yaw);
+  if (Math.abs(across) < 2.28 && depth > -1.81 && depth < 2.85) return CAFE_DECK_HEIGHT;
+  if (Math.abs(across) < 2.27 && depth >= 2.85 && depth < 3.16) return 0.15;
+  return 0;
+}
+
 const PAGODA = { x: -10.6, z: 13.05, radius: 2.86 };
 const EXTERIOR_BOUNDS = { minX: -24, maxX: 24, minZ: -23, maxZ: 36 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
 const DESTINATIONS = {
   entrance: { x: -2.8, z: 25.3 },
   hall: { x: 0, z: -3.89 },
-  cafe: { x: 14.2, z: 11.8 },
+  cafe: { x: CAFE_PICKUP.x, z: CAFE_PICKUP.z },
   trail: { x: -15.07, z: -2.6 },
   pond: { x: 16.8, z: -8.16 },
   river: { x: -19.65, z: -15.6 },
@@ -534,7 +563,7 @@ function isWalkable(x, z, bounds) {
   if (withinRect(x, z, -4.19, 4.19, -10.08, -6.95)) return false;
   if (withinRect(Math.abs(x), z, 3.67, 11.10, 3.48, 4.19)) return false;
   if (withinRect(Math.abs(x), z, 3.51, 11.37, -11.49, -10.85)) return false;
-  if (withinRect(x, z, 12.73, 16.55, 13.91, 14.87)) return false;
+  if (withinRect(x, z, 12.38, 16.58, 13.87, 15.16)) return false;
   if (withinRect(x, z, 11.11, 13.06, -0.16, 1.69)) return false;
   if (withinEllipse(x, z, 17.65, -12.75, 4.95, 4.42)) return false;
   if (withinEllipse(x, z, -24.54, -16.5, 4.29, 10.28)) return false;
@@ -892,8 +921,9 @@ function landscape(scene, renderer) {
   const crownColors = [0x546b45, 0x7c7843, 0x556942, 0x8e854f, 0xca934a, 0x647a4d, 0x496b51, 0x9c7745];
   const grassColors = [0x758358, 0x8d975e, 0x6b7b50, 0xa6a477];
   for (let i = 0; i < 135; i++) {
-    const x = i < 62 ? (i % 2 ? 1 : -1) * (13.7 + random() * 24) : (random() - 0.5) * 98;
+    const woodlandX = i < 62 ? (i % 2 ? 1 : -1) * (13.7 + random() * 24) : (random() - 0.5) * 98;
     const z = i < 62 ? -12 + random() * 46 : -59 + random() * 44;
+    const x = cafeSightlineX(woodlandX, z);
     const h = 3.5 + random() * 7.5;
     const color = crownColors[i % crownColors.length];
     trunks.push([x, h * 0.43, z, 0.09 + h * 0.017, h * 0.86, 0.09 + h * 0.017, random() * TAU, (random() - 0.5) * 0.23, i % 3 ? 0x594d3c : 0x72644d]);
@@ -915,15 +945,19 @@ function landscape(scene, renderer) {
     const x = (i % 2 ? 1 : -1) * (12.8 + random() * 29);
     const z = -31 + random() * 58;
     const width = 0.15 + random() * 1.08;
-    if (i % 5 === 0) rocks.push([x, width * 0.22, z, width, width * 0.48, width * 0.77, random() * TAU, (random() - 0.5) * 0.52, rockColors[i % rockColors.length]]);
-    shrubs.push([x, width * 0.27, z, width, width * (0.42 + random() * 0.50), width * 0.84, random() * TAU, (random() - 0.5) * 0.35, crownColors[i % crownColors.length]]);
+    const stone = i % 5 === 0 ? [x, width * 0.22, z, width, width * 0.48, width * 0.77, random() * TAU, (random() - 0.5) * 0.52, rockColors[i % rockColors.length]] : null;
+    const shrub = [x, width * 0.27, z, width, width * (0.42 + random() * 0.50), width * 0.84, random() * TAU, (random() - 0.5) * 0.35, crownColors[i % crownColors.length]];
+    if (inCafeApron(x, z)) continue;
+    if (stone) rocks.push(stone);
+    shrubs.push(shrub);
   }
   for (let i = 0; i < 470; i++) {
     const x = (i % 2 ? 1 : -1) * (12.62 + random() * 9.7);
     const z = -17 + random() * 39;
     const height = 0.055 + random() * 0.28;
     for (let blade = -1; blade <= 1; blade++) {
-      grasses.push([x + blade * 0.05, height * 0.47, z + random() * 0.075, 0.022 + random() * 0.025, height, 0.028, random() * TAU, blade * 0.30, grassColors[i % grassColors.length]]);
+      const tuft = [x + blade * 0.05, height * 0.47, z + random() * 0.075, 0.022 + random() * 0.025, height, 0.028, random() * TAU, blade * 0.30, grassColors[i % grassColors.length]];
+      if (!inCafeApron(x, z)) grasses.push(tuft);
     }
   }
   batch(scene, new THREE.CylinderGeometry(0.37, 1, 1, 7), material(0xffffff), trunks);
@@ -937,6 +971,7 @@ function landscape(scene, renderer) {
     for (let i = 0; i < 13; i++) {
       const z = -4.0 + i * 1.78;
       const x = sign * (12.9 + Math.sin(i * 0.64) * 0.23);
+      if (inCafeApron(x, z)) continue;
       stacks.push([x, 0.22, z, 0.48, 0.29, 0.81, i * 0.2, 0.11, rockColors[i % rockColors.length]]);
     }
   }
@@ -1093,7 +1128,8 @@ function autumnMaples(parent) {
     [-11.9, 8.2, 5.9, 0xd4a050], [13.1, 11.7, 6.8, 0xbb673e], [-13.7, 2.0, 7.1, 0x987c48],
     [16.6, 4.9, 6.8, 0x9d7749], [-17.2, 18.9, 6.4, 0xca9148], [17.1, 30.4, 8.2, 0xb36d44]
   ];
-  for (const [x, z, h, color] of placements) {
+  for (const [mapleX, z, h, color] of placements) {
+    const x = cafeSightlineX(mapleX, z);
     const bend = (random() - 0.5) * 0.65;
     beamBetween(parent, branches, [x, 0, z], [x + bend * 0.55, h * 0.48, z - 0.13], 0.14 + h * 0.028, branchesGeometry).castShadow = true;
     beamBetween(parent, branches, [x + bend * 0.55, h * 0.45, z - 0.13], [x + bend, h * 0.72, z - 0.27], 0.139, branchesGeometry).castShadow = true;
@@ -1117,10 +1153,181 @@ function autumnMaples(parent) {
     const z = 3.3 + random() * 33;
     const scale = 0.09 + random() * 0.32;
     const tint = [0x887944, 0xb1a261, 0xb2a06f, 0x9d9055, 0xc1ae75][i % 5];
-    for (let j = -1; j < 2; j++) tuft.push([x + j * 0.05, scale * 0.44, z + random() * 0.13, 0.013 + random() * 0.017, scale, 0.025, random() * TAU, j * 0.48, tint]);
+    for (let j = -1; j < 2; j++) {
+      const blade = [x + j * 0.05, scale * 0.44, z + random() * 0.13, 0.013 + random() * 0.017, scale, 0.025, random() * TAU, j * 0.48, tint];
+      if (!inCafeApron(x, z)) tuft.push(blade);
+    }
   }
   batch(parent, lowSphere, leafMaterial, leaves, true);
   batch(parent, new THREE.ConeGeometry(1, 1, 4), material(0xffffff), tuft);
+}
+
+function coffeePalette() {
+  return {
+    cup: material(0xe8ded0), sleeve: material(0x745642), lid: material(0xaf9e88), aperture: material(0x312923)
+  };
+}
+
+function coffeeCup(parent, mats, withLid = true) {
+  const cup = new THREE.Group();
+  parent.add(cup);
+  mesh(cup, coffeeCupGeometry, mats.cup, 0, 0.096, 0, 0.086, 0.192, 0.086);
+  cylinder(cup, mats.sleeve, 0, 0.084, 0, 0.078, 0.085);
+  cylinder(cup, withLid ? mats.lid : mats.cup, 0, 0.191, 0, 0.091, 0.019);
+  cylinder(cup, mats.aperture, 0, 0.204, withLid ? 0.054 : 0, withLid ? 0.016 : 0.071, 0.006, withLid ? 0.008 : 0.071);
+  return cup;
+}
+
+function cafeNameplate(renderer) {
+  const map = texture(renderer, 512, 96, (ctx, width, height) => {
+    const shade = ctx.createLinearGradient(0, 0, 0, height);
+    shade.addColorStop(0, '#493428');
+    shade.addColorStop(1, '#33271f');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, width, height);
+    ctx.fillStyle = '#e4d5b1';
+    ctx.font = '600 52px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('CAFE25 산사점', width / 2, height / 2);
+  });
+  return material(0xffffff, { map, roughness: 0.91 });
+}
+
+function createCafeCat(cafe) {
+  const cream = material(0xeee2c9);
+  const orange = material(0xc6864d);
+  const charcoal = material(0x45413a);
+  const innerEar = material(0xa97762);
+  const eye = material(0x242420);
+  const apron = material(0x42677a);
+  const base = new THREE.Group();
+  base.position.set(1.35, 1.105, 0.36);
+  base.rotation.y = -0.15;
+  cafe.add(base);
+  sphere(base, cream, 0, 0.213, 0, 0.188, 0.231, 0.156);
+  sphere(base, charcoal, -0.14, 0.241, -0.041, 0.054, 0.144, 0.121);
+  sphere(base, orange, 0.116, 0.145, 0.016, 0.064, 0.089, 0.113);
+  sphere(base, apron, 0, 0.225, 0.131, 0.138, 0.151, 0.044);
+  box(base, cream, 0.042, 0.276, 0.173, 0.063, 0.025, 0.009);
+  for (const side of [-1, 1]) {
+    sphere(base, cream, side * 0.084, 0.046, 0.116, 0.066, 0.052, 0.107);
+    beamBetween(base, apron, [side * 0.103, 0.285, 0.118], [side * 0.099, 0.414, 0.077], 0.017);
+  }
+  const head = new THREE.Group();
+  head.position.y = 0.458;
+  base.add(head);
+  sphere(head, cream, 0, 0, 0.029, 0.185, 0.143, 0.148);
+  sphere(head, orange, -0.102, 0.078, 0.105, 0.080, 0.075, 0.053);
+  sphere(head, charcoal, 0.124, 0.079, 0.088, 0.056, 0.078, 0.056);
+  const earOuter = new THREE.ConeGeometry(1, 1, 4);
+  for (const side of [-1, 1]) {
+    const ear = mesh(head, earOuter, side < 0 ? orange : charcoal, side * 0.135, 0.132, 0.018, 0.079, 0.166, 0.057);
+    ear.rotation.set(-0.13, Math.PI / 4, side * -0.25);
+    const inner = mesh(head, earOuter, innerEar, side * 0.137, 0.143, 0.048, 0.043, 0.104, 0.021);
+    inner.rotation.copy(ear.rotation);
+    sphere(head, eye, side * 0.071, 0.016, 0.16, 0.023, 0.027, 0.013);
+    sphere(head, cream, side * 0.039, -0.038, 0.164, 0.042, 0.035, 0.025);
+    for (let j = 0; j < 3; j++) {
+      beamBetween(head, charcoal, [side * 0.082, -0.039, 0.165], [side * 0.169, -0.016 - j * 0.024, 0.168], 0.0025);
+    }
+  }
+  sphere(head, innerEar, 0, -0.009, 0.179, 0.028, 0.015, 0.019);
+  const tail = new THREE.Group();
+  tail.position.set(0.119, 0.104, -0.092);
+  base.add(tail);
+  tube(tail, orange, [[0, 0, 0], [0.129, 0.006, -0.055], [0.22, 0.048, -0.049], [0.253, 0.081, 0.026]], 0.043, 12);
+  sphere(tail, charcoal, 0.25, 0.082, 0.029, 0.043, 0.045, 0.045);
+  return { head, tail };
+}
+
+function createCafe(garden, renderer, mats) {
+  const cafe = new THREE.Group();
+  cafe.position.set(CAFE_ORIGIN.x, 0, CAFE_ORIGIN.z);
+  cafe.rotation.y = CAFE_ORIGIN.yaw;
+  garden.add(cafe);
+  const timber = material(0x4e3326);
+  const boards = material(0x69503b);
+  const stone = material(0xaaada2);
+  const machine = material(0x242726, { roughness: 0.6 });
+  const steel = material(0x888a80, { metalness: 0.31, roughness: 0.49 });
+  const roofMat = material(0x262c2a);
+  const roofTrim = material(0x3c423d);
+  box(cafe, mats.lowerStone, 0, 0.07, 0.52, 4.73, 0.16, 4.66).receiveShadow = true;
+  box(cafe, timber, 0, 0.208, 0.52, 4.56, 0.146, 4.66).receiveShadow = true;
+  box(cafe, mats.lowerStone, 0, 0.075, 3.005, 4.56, 0.15, 0.31).receiveShadow = true;
+  const deck = [];
+  const plankColors = [0x4a362a, 0x533b2b, 0x574131, 0x614937, 0x4b3629];
+  for (let i = 0; i < 20; i++) {
+    deck.push([0, 0.283, -1.694 + i * 0.233, 4.56, 0.034, 0.226, 0, 0, plankColors[i % plankColors.length]]);
+  }
+  batch(cafe, boxGeometry, material(0xffffff), deck).receiveShadow = true;
+  for (const x of [-1.93, 1.93]) {
+    for (const z of [-1.28, 1.31]) {
+      box(cafe, mats.lowerStone, x, 0.31, z, 0.38, 0.19, 0.37);
+      box(cafe, timber, x, 1.62, z, 0.22, 2.76, 0.23).castShadow = true;
+    }
+    box(cafe, timber, x, 2.82, 0.02, 0.27, 0.27, 2.87);
+    box(cafe, boards, x, 0.65, -0.06, 0.13, 0.68, 2.55);
+  }
+  box(cafe, boards, 0, 1.38, -1.291, 3.69, 2.24, 0.15);
+  for (let i = -9; i <= 9; i++) {
+    box(cafe, timber, i * 0.19, 1.44, -1.193, 0.035, 2.16, 0.034);
+  }
+  for (const z of [-1.31, 1.33]) {
+    box(cafe, timber, 0, 2.78, z, 4.32, 0.35, 0.27);
+    box(cafe, boards, 0, 2.95, z, 4.60, 0.11, 0.30);
+  }
+  box(cafe, cafeNameplate(renderer), 0, 2.78, 1.473, 2.38, 0.27, 0.018);
+  for (const side of [-1, 1]) {
+    const slope = new THREE.Group();
+    slope.position.set(0, 3.20, side * 0.96);
+    slope.rotation.x = side * 0.22;
+    cafe.add(slope);
+    box(slope, roofMat, 0, 0, 0, 4.88, 0.12, 2.11).castShadow = true;
+    const ribs = [];
+    for (let i = -16; i <= 16; i++) ribs.push([i * 0.145, 0.073, 0, 0.026, 0.034, 2.11]);
+    batch(slope, boxGeometry, roofTrim, ribs);
+  }
+  box(cafe, roofTrim, 0, 3.461, 0, 4.99, 0.13, 0.19);
+  box(cafe, timber, 0, 0.67, 0.64, 3.62, 0.79, 0.71);
+  for (let i = -8; i <= 8; i++) box(cafe, boards, i * 0.205, 0.655, 1.002, 0.18, 0.71, 0.028);
+  box(cafe, stone, 0, 1.075, 0.64, 3.89, 0.112, 0.81).receiveShadow = true;
+
+  const brewer = new THREE.Group();
+  brewer.position.set(-0.57, 1.13, 0.50);
+  cafe.add(brewer);
+  box(brewer, machine, 0, 0.363, -0.03, 0.68, 0.725, 0.46);
+  box(brewer, machine, 0, 0.63, 0.17, 0.68, 0.19, 0.46).castShadow = true;
+  box(brewer, steel, 0, 0.07, 0.21, 0.70, 0.058, 0.48);
+  box(brewer, machine, 0, 0.02, 0.21, 0.73, 0.045, 0.50);
+  box(brewer, material(0x839a87, { emissive: 0x3b5445, emissiveIntensity: 0.31 }), 0, 0.625, 0.41, 0.245, 0.089, 0.012);
+  for (const side of [-1, 1]) {
+    cylinder(brewer, steel, side * 0.127, 0.506, 0.281, 0.032, 0.108);
+    sphere(brewer, mats.ivory, side * 0.215, 0.625, 0.403, 0.022, 0.021, 0.017);
+  }
+  for (let i = -6; i <= 6; i++) box(brewer, machine, i * 0.047, 0.104, 0.207, 0.014, 0.012, 0.428);
+
+  const cups = coffeePalette();
+  box(cafe, mats.panel, -1.36, 1.146, 0.713, 0.67, 0.025, 0.43);
+  for (const [x, z, quantity] of [[-1.46, 0.72, 3], [-1.24, 0.72, 2]]) {
+    const stack = coffeeCup(cafe, cups, false);
+    stack.position.set(x, 1.158, z);
+    for (let i = 1; i < quantity; i++) {
+      cylinder(stack, cups.cup, 0, 0.192 + i * 0.024, 0, 0.089, 0.018);
+      cylinder(stack, cups.aperture, 0, 0.202 + i * 0.024, 0, 0.071, 0.004);
+    }
+  }
+  box(cafe, mats.panel, 0.46, 1.147, 0.753, 0.81, 0.023, 0.46);
+  const stock = [];
+  for (let i = 0; i < 8; i++) {
+    const cup = coffeeCup(cafe, cups);
+    cup.position.set(0.17 + i % 4 * 0.190, 1.162, 0.646 + Math.floor(i / 4) * 0.192);
+    cup.visible = false;
+    stock.push(cup);
+  }
+  const cat = createCafeCat(cafe);
+  return { cat, stock };
 }
 
 function createGardens(parent, renderer, mats) {
@@ -1163,6 +1370,7 @@ function createGardens(parent, renderer, mats) {
   const trails = [
     [[-12.1, 7.5], [-14.3, 3.1], [-15.05, -1.9], [-18.8, -8.35], [-19.8, -15.6]],
     [[11.05, 13.3], [13.6, 11.70], [15.4, 5.15], [16.7, -0.75], [16.8, -8.15]],
+    [[9.23, 17.20], [11.1, 16.53], [12.56, 15.88], [CAFE_PICKUP.x, CAFE_PICKUP.z]],
     [[18.1, -1.1], [19.8, -2.4], [21.1, -4.6]]
   ];
   for (const points of trails) {
@@ -1170,7 +1378,8 @@ function createGardens(parent, renderer, mats) {
     for (let i = 0; i <= 37; i++) {
       const p = curve.getPoint(i / 37);
       const width = 0.22 + random() * 0.34;
-      stones.push([p.x + (random() - 0.5) * 0.74, 0.019, p.z, width * 1.29, 0.055, width, random() * TAU, 0.08, [0xa6a08c, 0x91937e, 0x9b9582][i % 3]]);
+      const stone = [p.x + (random() - 0.5) * 0.74, 0.019, p.z, width * 1.29, 0.055, width, random() * TAU, 0.08, [0xa6a08c, 0x91937e, 0x9b9582][i % 3]];
+      if (cafeDeckHeight(stone[0], stone[2]) === 0) stones.push(stone);
     }
   }
   batch(garden, lowSphere, rock, stones);
@@ -1189,6 +1398,7 @@ function createGardens(parent, renderer, mats) {
   gardenBench(15.44, -8.17, Math.PI);
   gardenBench(-19.6, -16.45, Math.PI / 2);
   gardenBench(-14, -3.15, Math.PI / 2);
+  for (const { x, z, angle } of CAFE_BENCHES) gardenBench(x, z, angle);
 
   const bambooStem = material(0xffffff);
   const bambooLeaf = material(0xffffff, { side: THREE.DoubleSide });
@@ -1220,23 +1430,7 @@ function createGardens(parent, renderer, mats) {
   batch(garden, new THREE.CylinderGeometry(1, 1, 1, 7), bambooStem, joints);
   batch(garden, lowSphere, bambooLeaf, foliage);
 
-  const cafe = new THREE.Group();
-  cafe.position.set(14.55, 0, 13.86);
-  cafe.rotation.y = -0.13;
-  garden.add(cafe);
-  box(cafe, mats.wood, 0, 0.12, 0, 4.31, 0.22, 3.47);
-  box(cafe, mats.panel, 0, 0.62, 0.4, 3.60, 0.81, 0.53);
-  box(cafe, mats.wood, 0, 1.07, 0.42, 3.92, 0.10, 0.80);
-  for (const x of [-1.78, 1.78]) {
-    for (const z of [-1.34, 1.19]) box(cafe, mats.dark, x, 1.49, z, 0.13, 2.73, 0.13);
-  }
-  box(cafe, mats.green, 0, 2.85, 0, 4.15, 0.12, 3.01);
-  box(cafe, mats.pattern, 0, 2.66, -1.51, 4.03, 0.25, 0.045);
-  box(cafe, mats.pattern, 0, 2.66, 1.51, 4.03, 0.25, 0.045);
-  for (const x of [-1.11, -0.81, -0.51, 0.51, 0.81]) {
-    cylinder(cafe, mats.ivory, x, 1.18, 0.48, 0.081, 0.14);
-    cylinder(cafe, mats.dark, x, 1.254, 0.48, 0.071, 0.014);
-  }
+  const cafe = createCafe(garden, renderer, mats);
 
   const rack = new THREE.Group();
   rack.position.set(18.63, 0, -0.72);
@@ -1268,7 +1462,7 @@ function createGardens(parent, renderer, mats) {
   for (const z of [-1.46, 1.46]) box(works, mats.dark, -0.15, 0.56, z, 0.12, 1.12, 0.12);
   const rail = box(works, mats.ivory, -0.15, 0.84, 0, 0.11, 0.13, 3.12);
   rail.rotation.x = 0.055;
-  return waterMap;
+  return { waterMap, cafe };
 }
 
 function avatar(scene, palette = 0xb6afa0) {
@@ -1340,9 +1534,15 @@ function avatar(scene, palette = 0xb6afa0) {
   sphere(head, skin, 0, -0.060, 0.257, 0.045, 0.040, 0.042);
   tube(head, eye, [[-0.041, -0.126, 0.230], [0, -0.142, 0.231], [0.043, -0.125, 0.230]], 0.009, 7);
 
+  const coffeeMount = new THREE.Group();
+  coffeeMount.position.set(0.034, -0.289, 0.063);
+  arms[1].add(coffeeMount);
+  const cup = coffeeCup(coffeeMount, coffeePalette());
+  cup.position.y = -0.076;
+  cup.visible = false;
   const shadow = mesh(root, new THREE.CircleGeometry(0.44, 28), new THREE.MeshBasicMaterial({ color: 0x413e2a, opacity: 0.16, transparent: true, depthWrite: false }), 0, 0.009, 0, 1, 1, 0.87);
   shadow.rotation.x = -Math.PI / 2;
-  return { root, body, torso, head, arms, legs, shadow, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
+  return { root, body, torso, head, arms, legs, shadow, coffeeMount, cup, coffeeHeld: false, sip: 0, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
 }
 
 function prepareAltarScan(scan, scale, mirrored = false) {
@@ -1362,12 +1562,16 @@ function floorHeight(x, z) {
   if (Math.abs(x) < 11.81 && z < 4.11 && z > -12.8) return 0.442;
   if (z < 4.93 && z > 4.11 && Math.abs(x) < 11.98) return 0.21;
   if (x > 11.83 && x < 15.76 && z > -2.14 && z < 4.40) return 0.47;
-  return 0;
+  return cafeDeckHeight(x, z);
 }
 
 function normalAction(action) {
   return typeof action === 'string' ? action.toLowerCase() : '';
 }
+
+const cupRotation = new THREE.Quaternion();
+const cupPitch = new THREE.Quaternion();
+const PITCH_AXIS = new THREE.Vector3(1, 0, 0);
 
 function stepAvatar(object, input, dt, time, immediate = false) {
   const { root, body, torso, head, arms, legs, shadow } = object;
@@ -1376,7 +1580,8 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   const speed = Math.min(1, delta / Math.max(dt, 0.009) / (immediate ? 2.1 : 3.5));
   const bowing = ['bow', 'prostrate', 'jeol', 'bowing', '108', '절하기'].includes(action);
   const walking = !bowing && (action === 'walk' || action === 'walking' || action === 'move' || speed > 0.065);
-  const seated = ['sit', 'seated', 'kneel', 'sitting'].includes(action);
+  const sipping = action === 'sip' || action === 'sip-sit';
+  const seated = ['sit', 'seated', 'kneel', 'sitting', 'sip-sit'].includes(action);
   const praying = bowing || ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
   const dancing = action === 'dance' || action === 'dancing' || action === '춤';
   const lerp = immediate ? 1 : 1 - Math.exp(-10 * dt);
@@ -1401,8 +1606,9 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   object.phase += dt * (walking ? 7.6 + speed * 4 : 2.3);
   const stride = walking && !seated ? Math.sin(object.phase) * (0.29 + speed * 0.20) : 0;
   const sit = bowing ? 0 : object.pose;
+  const benchHeight = seated && CAFE_BENCHES.some(bench => Math.hypot(input.x - bench.x, input.z - bench.z) < 0.26) ? 0.16 : 0;
   const breathing = bowing ? 0 : Math.sin(time * 2.1) * 0.009;
-  body.position.y = -0.24 * sit - 0.26 * object.kneel - 0.115 * object.lean + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
+  body.position.y = (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
   torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean;
   torso.position.z = 0.135 * object.lean;
   body.rotation.z = dancing ? Math.sin(time * 4) * 0.26 : 0;
@@ -1414,6 +1620,16 @@ function stepAvatar(object, input, dt, time, immediate = false) {
     legs[i].rotation.z = sign * (0.43 * sit + 0.22 * object.kneel);
     arms[i].rotation.x = -sign * stride * 0.66 - 1.19 * object.hands - 0.62 * object.lean;
     arms[i].rotation.z = sign * (0.12 - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
+  }
+  object.sip = THREE.MathUtils.lerp(object.sip, sipping ? 1 : 0, 1 - Math.exp(-10 * dt));
+  object.cup.visible = object.coffeeHeld && !bowing;
+  if (object.cup.visible) {
+    const hand = arms[1];
+    hand.rotation.x = -1.21 - 1.05 * object.sip - 0.14 * stride;
+    hand.rotation.z = -0.33 - 0.56 * object.sip;
+    cupPitch.setFromAxisAngle(PITCH_AXIS, 0.42 * object.sip);
+    hand.getWorldQuaternion(cupRotation).invert().multiply(root.quaternion).multiply(cupPitch);
+    object.coffeeMount.quaternion.copy(cupRotation);
   }
   shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + 0.18 * sit + 0.31 * object.lean);
 }
@@ -1457,7 +1673,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   pagoda(outdoors, mats);
   sidePavilion(outdoors, mats);
   autumnMaples(outdoors);
-  const waterMap = createGardens(outdoors, renderer, mats);
+  const { waterMap, cafe } = createGardens(outdoors, renderer, mats);
   let disposed = false;
   const modelLoader = import('./vendor/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader());
   function installAltarScan(file, install) {
@@ -1496,6 +1712,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const pickSphere = new THREE.Sphere();
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
+  const cafeFloor = new THREE.Plane(UP, -CAFE_DECK_HEIGHT);
   let width = 0;
   let height = 0;
   let time = 0;
@@ -1534,6 +1751,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     dt = clamp(dt || 0.016, 0.001, 0.07);
     time += dt;
     waterMap.offset.set(time * 0.006, time * 0.004);
+    cafe.cat.tail.rotation.y = Math.sin(time * 1.24) * 0.20;
+    cafe.cat.head.rotation.y = Math.sin(time * 0.62) * 0.13;
     size();
     stepAvatar(local, player, dt, time, true);
     const active = new Set();
@@ -1541,13 +1760,13 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       if (peer.id === player.id) continue;
       active.add(peer.id);
       let remote = others.get(peer.id);
-      if (!remote) {
+      const entering = !remote;
+      if (entering) {
         remote = avatar(scene, 0xb1b0a9);
         others.set(peer.id, remote);
-        stepAvatar(remote, peer, dt, time, true);
-      } else {
-        stepAvatar(remote, peer, dt, time);
       }
+      remote.coffeeHeld = Boolean(peer.coffeeHeld);
+      stepAvatar(remote, peer, dt, time, entering);
     }
     for (const [id, remote] of others) {
       if (!active.has(id)) {
@@ -1557,13 +1776,16 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     }
 
     const follow = first ? 1 : 1 - Math.exp(-5.5 * dt);
-    const leadDistance = Math.min(3.35, distance * (exterior ? 0.224 : 0.31));
+    const cafeDistance = Math.hypot(player.x - CAFE_PICKUP.x, player.z - CAFE_PICKUP.z);
+    const cafeFocus = 1 - THREE.MathUtils.smoothstep(cafeDistance, 2.4, 5.2);
+    const framedDistance = distance * (1 - 0.29 * cafeFocus);
+    const leadDistance = Math.min(3.35, framedDistance * (exterior ? 0.224 : 0.31));
     const nearAltar = clamp((player.z + 5) / 6, 0.0, 1);
     const lead = leadDistance * (0.45 + nearAltar * 0.55);
     desired.set(player.x - Math.sin(yaw) * lead, local.root.position.y + (exterior ? 1.89 : 1.55), player.z - Math.cos(yaw) * lead);
     target.lerp(desired, follow);
     const portraitScale = camera.aspect < 1 ? 0.83 : 1;
-    const adjustedDistance = distance * portraitScale;
+    const adjustedDistance = framedDistance * portraitScale;
     const horizontal = Math.cos(elevation) * adjustedDistance;
     desired.set(target.x + Math.sin(yaw) * horizontal, target.y + Math.sin(elevation) * adjustedDistance, target.z + Math.cos(yaw) * horizontal);
     if (desired.y > 5.95 && desired.z < 4.46 && desired.z > -13.5 && Math.abs(desired.x) < 13.2) desired.y = 5.95;
@@ -1588,6 +1810,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     if (!pointRay(clientX, clientY)) return null;
     if (!ray.ray.intersectPlane(ground, hit) || hit.distanceTo(camera.position) > 65) return null;
     if (hit.z < 4.145 && hit.z > -12.8 && Math.abs(hit.x) < 11.81) ray.ray.intersectPlane(hallFloor, hit);
+    else if (cafeDeckHeight(hit.x, hit.z) === CAFE_DECK_HEIGHT) ray.ray.intersectPlane(cafeFloor, hit);
     const bounds = exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
     return { x: clamp(hit.x, bounds.minX, bounds.maxX), z: clamp(hit.z, bounds.minZ, bounds.maxZ) };
   }
@@ -1639,7 +1862,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     const unique = new Set();
     object.root.traverse(node => {
       if (node.material) unique.add(node.material);
-      if (node.geometry && ![boxGeometry, roundGeometry, lowSphere, cylinderGeometry].includes(node.geometry)) node.geometry.dispose();
+      if (node.geometry && ![boxGeometry, roundGeometry, lowSphere, cylinderGeometry, coffeeCupGeometry].includes(node.geometry)) node.geometry.dispose();
     });
     unique.forEach(mat => mat.dispose());
   }
@@ -1673,6 +1896,14 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     nearestCushion,
     cushions: CUSHIONS,
     hallEntrance: HALL_ENTRANCE,
+    cafePickup: CAFE_PICKUP,
+    cafeBenches: CAFE_BENCHES,
+    setCoffeeState(localHeld, stockCount) {
+      local.coffeeHeld = Boolean(localHeld);
+      if (!Number.isFinite(stockCount)) return;
+      const displayed = clamp(Math.trunc(stockCount), 0, cafe.stock.length);
+      cafe.stock.forEach((cup, i) => { cup.visible = i < displayed; });
+    },
     resetCamera,
     floorHeight,
     destinations: DESTINATIONS,
