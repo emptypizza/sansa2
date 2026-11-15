@@ -1,7 +1,7 @@
 const UPDATE_INTERVAL = 90;
 const resume = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork, onIncense }) {
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork, onIncense, onBell }) {
   const query = new URLSearchParams({ id, resume });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
@@ -13,6 +13,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   let pending = false;
   let timer;
   let activeRequest;
+  let activeUpdate;
   let closed = false;
   let status;
 
@@ -24,7 +25,14 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
 
   function scheduleUpdate(delay = UPDATE_INTERVAL) {
     if (!token || !pending || timer || activeRequest) return;
-    timer = setTimeout(sendUpdate, delay);
+    timer = setTimeout(startUpdate, delay);
+  }
+
+  function startUpdate() {
+    const update = sendUpdate();
+    activeUpdate = update;
+    update.finally(() => { if (activeUpdate === update) activeUpdate = undefined; });
+    return update;
   }
 
   async function sendUpdate() {
@@ -95,6 +103,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   stream.addEventListener('cafe', ({ data }) => { onCafe?.(JSON.parse(data)); });
   stream.addEventListener('work', ({ data }) => { onWork?.(JSON.parse(data)); });
   stream.addEventListener('incense', ({ data }) => { onIncense?.(JSON.parse(data)); });
+  stream.addEventListener('bell', ({ data }) => { onBell?.(JSON.parse(data)); });
   stream.addEventListener('capacity', ({ data }) => {
     stream.close();
     onOccupancy?.([{ room, region, instance, count: JSON.parse(data).limit }]);
@@ -123,6 +132,12 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     coffee(action, kind) { return command('cafe', { action, kind }, onCafe, 'coffee'); },
     work(action) { return command('work', { action }, onWork); },
     incense(action) { return command('incense', { action }); },
+    async ringBell() {
+      if (activeUpdate) await activeUpdate;
+      if (timer) { clearTimeout(timer); timer = undefined; }
+      if (pending) await startUpdate();
+      return command('bell', { action: 'ring' });
+    },
     close() {
       if (closed) return;
       closed = true;

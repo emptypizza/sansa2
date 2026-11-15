@@ -1,3 +1,5 @@
+import { BELL_HEARING_DISTANCE } from './outdoor-rituals.mjs';
+
 const AMBIENCES = {
   hall: { wind: 0.35, water: 0.06, birds: 17, cutoff: 620 },
   temple: { wind: 0.52, water: 0.12, birds: 13, cutoff: 900 },
@@ -29,6 +31,11 @@ const FLOOR = 0.0001;
 const CHANT_RESYNC_TOLERANCE = 0.65;
 const CHANT_FILE = new URL('./assets/temple-chant.mp3', import.meta.url);
 const MOKTAK_FILE = new URL('./assets/moktak.mp3', import.meta.url);
+const VILLAGE_BELL_PARTIALS = [
+  [1, .25, 16.6], [1.46, .13, 14.4], [2.52, .22, 12.5], [3.19, .102, 10.8],
+  [4.18, .16, 8.4], [5.37, .108, 6.8], [7.16, .075, 4.6], [9.64, .052, 2.6],
+  [13.45, .045, 1.28], [18.92, .037, .64], [26.6, .024, .31], [34.48, .015, .17],
+];
 const randomBetween = (minimum, maximum) => minimum + Math.random() * (maximum - minimum);
 const normalizeVolume = value => Math.max(0, Math.min(1, value));
 
@@ -40,6 +47,7 @@ export function createAudio() {
   let water;
   let noiseBuffer;
   let moktakSample;
+  let villageBellImpulse;
   let chantTrack;
   let chantPlayback = 0;
   let enableAttempt = 0;
@@ -300,6 +308,63 @@ export function createAudio() {
     }
   }
 
+  function bellVoice(output, time, frequency, peak, tail, ratio) {
+    const oscillator = context.createOscillator();
+    const envelope = gain(0);
+    const attack = ratio < 4 ? .024 : ratio < 9 ? .007 : .002;
+    oscillator.frequency.value = frequency;
+    envelope.gain.setValueAtTime(FLOOR, time);
+    envelope.gain.exponentialRampToValueAtTime(peak, time + attack);
+    envelope.gain.exponentialRampToValueAtTime(peak * (ratio < 4 ? .32 : .20), time + tail * .27);
+    envelope.gain.exponentialRampToValueAtTime(peak * .025, time + tail * .70);
+    envelope.gain.exponentialRampToValueAtTime(FLOOR, time + tail);
+    oscillator.connect(envelope).connect(output);
+    oscillator.start(time);
+    oscillator.stop(time + tail);
+    return oscillator;
+  }
+
+  function playVillageBell(distance, indoors) {
+    if (!enabled || context?.state !== 'running' || !volumes.effects || distance >= BELL_HEARING_DISTANCE) return;
+    const time = context.currentTime + .012;
+    const far = Math.max(0, distance - 4) / 5;
+    const audible = normalizeVolume((BELL_HEARING_DISTANCE - distance) / (BELL_HEARING_DISTANCE - 4));
+    const nearby = audible ** 2 / (1 + far ** 1.65) * (indoors ? .48 : 1);
+    const sound = filter('lowpass', (900 + 5800 / (1 + far ** .95)) * (indoors ? .66 : 1), .55);
+    const level = gain(nearby);
+    sound.connect(level).connect(buses.effects);
+
+    if (!villageBellImpulse) {
+      const duration = 2.4;
+      villageBellImpulse = context.createBuffer(2, Math.round(context.sampleRate * duration), context.sampleRate);
+      for (let channel = 0; channel < villageBellImpulse.numberOfChannels; channel++) {
+        const samples = villageBellImpulse.getChannelData(channel);
+        for (let i = 0; i < samples.length; i++) samples[i] = randomBetween(-1, 1) * (1 - i / samples.length) ** 3.3;
+      }
+    }
+    const reverb = context.createConvolver();
+    reverb.buffer = villageBellImpulse;
+    const wet = gain(.52 + .35 * (1 - audible));
+    level.connect(reverb).connect(wet).connect(buses.effects);
+    const fundamental = 82 * randomBetween(.998, 1.002);
+    let lastVoice;
+    for (const [ratio, peak, tail] of VILLAGE_BELL_PARTIALS) {
+      const pitch = fundamental * ratio;
+      if (ratio < 9) {
+        const main = bellVoice(sound, time, pitch * .998, peak * .64, tail, ratio);
+        bellVoice(sound, time, pitch * 1.002, peak * .36, tail, ratio);
+        lastVoice ??= main;
+      } else bellVoice(sound, time, pitch, peak, tail, ratio);
+    }
+    dust(sound, time, 410, .050, .19, 'lowpass', .006);
+    lastVoice.onended = () => setTimeout(() => {
+      sound.disconnect();
+      level.disconnect();
+      reverb.disconnect();
+      wet.disconnect();
+    }, villageBellImpulse.duration * 1000);
+  }
+
   const effects = {
     bell(out, time) {
       for (const [frequency, peak, length] of [[126, 0.18, 4.8], [254, 0.090, 4.3], [337, 0.11, 3.1], [510, 0.064, 2.35], [747, 0.039, 1.55], [1189, 0.023, 0.66], [1562, 0.012, 0.38]]) {
@@ -382,6 +447,7 @@ export function createAudio() {
 
   return {
     setEnabled,
+    playVillageBell,
     setVolumes(values) {
       if (disposed) return;
       for (const name of Object.keys(volumes)) {

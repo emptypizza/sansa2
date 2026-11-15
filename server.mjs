@@ -11,6 +11,7 @@ import {
 } from './public/hall-layout.mjs';
 import { prayerWindow } from './public/prayer-schedule.mjs';
 import { WORK_DROP, WORK_GOAL, WORK_HAT, WORK_PICKUP, WORK_REACH } from './public/work-layout.mjs';
+import { BELL_APPROACH, BELL_COOLDOWN, BELL_IMPACT_DELAY, BELL_REACH } from './public/outdoor-rituals.mjs';
 
 const publicDirectory = fileURLToPath(new URL('./public', import.meta.url));
 const mediaTypes = {
@@ -37,6 +38,7 @@ const channels = new Map();
 const connections = new Map();
 const visitors = new Map();
 const roofProgress = new Map();
+const bellStrikes = new Map();
 const workStations = new Map([
   ['gear', WORK_HAT], ['pickup', WORK_PICKUP], ['deliver', WORK_DROP], ['return', WORK_HAT],
 ]);
@@ -131,6 +133,11 @@ function cafeState({ channel, visitor }) {
 
 function sendCafe(connection) {
   sendEvent(connection.response, 'cafe', cafeState(connection));
+}
+
+function bellState(channel, now = Date.now(), ring = null) {
+  const lastRungAt = bellStrikes.get(channel.key) ?? null;
+  return { now, lastRungAt, readyAt: lastRungAt === null ? null : lastRungAt + BELL_COOLDOWN, ring };
 }
 
 function hasCafeCups(channel) {
@@ -338,6 +345,7 @@ function startPresence(response, params) {
   sendCafe(connection);
   sendWork(connection);
   sendIncense(connection);
+  sendEvent(response, 'bell', bellState(channel));
   broadcastOccupancy();
   schedulePeers(channel);
 }
@@ -631,6 +639,31 @@ async function updateIncense(request, response) {
   return incenseReply(response, 200, connection);
 }
 
+async function ringBell(request, response) {
+  const connection = authorizedConnection(request);
+  if (!connection) return sendJSON(response, 401, { error: 'unauthorized' });
+  const state = await readJSON(request, response);
+  if (!state) return;
+  if (!connections.has(connection.token)) return sendJSON(response, 401, { error: 'unauthorized' });
+
+  const { channel, player } = connection;
+  const now = Date.now();
+  const bell = bellState(channel, now);
+  if (state.action !== 'ring') return sendJSON(response, 400, { bell, error: 'invalid-action' });
+  if (!player || Math.hypot(player.x - BELL_APPROACH.x, player.z - BELL_APPROACH.z) > BELL_REACH) {
+    return sendJSON(response, 409, { bell, error: 'too-far' });
+  }
+  if (bell.readyAt !== null && now < bell.readyAt) {
+    return sendJSON(response, 409, { bell, error: 'cooldown' });
+  }
+
+  const ring = { id: randomUUID(), at: now, impactAt: now + BELL_IMPACT_DELAY };
+  bellStrikes.set(channel.key, now);
+  const next = bellState(channel, now, ring);
+  for (const client of channel.clients) sendEvent(client.response, 'bell', next);
+  return sendJSON(response, 200, { bell: next });
+}
+
 function parseAudioRange(header, size) {
   const range = /^bytes=(\d*)-(\d*)$/i.exec(header?.trim() ?? '');
   if (!range || (!range[1] && !range[2])) return undefined;
@@ -706,6 +739,8 @@ const server = createServer(async (request, response) => {
       await updateWork(request, response);
     } else if (pathname === '/api/incense' && request.method === 'POST') {
       await updateIncense(request, response);
+    } else if (pathname === '/api/bell' && request.method === 'POST') {
+      await ringBell(request, response);
     } else if (pathname === '/api/prayer' && request.method === 'GET') {
       sendJSON(response, 200, prayerWindow());
     } else if (pathname === '/api/occupancy' && request.method === 'GET') {
@@ -722,12 +757,16 @@ const server = createServer(async (request, response) => {
 });
 
 setInterval(() => {
-  const cutoff = Date.now() - idleRetention;
+  const now = Date.now();
+  const cutoff = now - idleRetention;
   for (const [key, visitor] of visitors) {
     if (visitor.disconnectedAt !== null && visitor.disconnectedAt <= cutoff) visitors.delete(key);
   }
   for (const [key, channel] of channels) {
     if (channel.disconnectedAt !== null && channel.disconnectedAt <= cutoff) channels.delete(key);
+  }
+  for (const [key, at] of bellStrikes) {
+    if (at + BELL_COOLDOWN <= now && !channels.has(key)) bellStrikes.delete(key);
   }
   for (const { response } of connections.values()) {
     if (!response.destroyed) response.write(': heartbeat\n\n');
