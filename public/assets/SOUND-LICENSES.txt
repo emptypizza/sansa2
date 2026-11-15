@@ -1,0 +1,17 @@
+Temple audio credits / 음원 출처
+
+temple-chant.mp3 · 염불소리1 · 김용배
+출처: 한국저작권위원회 공유마당 (G905-13254274)
+원음: https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=100219&wrtSn=13254274
+라이선스: Creative Commons 저작자표시 4.0 국제 (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/deed.ko
+변경: 공유마당에서 제공한 전체 약 1분 59초 WAV를 유지한 채 음량을 6 dB 높이고
+앞뒤에 페이드를 추가했으며, 96 kbps 스테레오 MP3로 변환했습니다.
+
+moktak.mp3 · 목탁2 · 김용배
+출처: 한국저작권위원회 공유마당 (G905-13253416)
+원음: https://gongu.copyright.or.kr/gongu/wrt/wrt/view.do?menuNo=200020&wrtSn=13253416
+라이선스: Creative Commons 저작자표시 4.0 국제 (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/deed.ko
+변경: 4.305초부터 0.550초를 발췌하고 음량을 2 dB 높였으며
+앞뒤에 페이드를 추가하고 64 kbps 모노 MP3로 변환했습니다.

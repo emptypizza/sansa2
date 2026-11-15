@@ -1,0 +1,16 @@
+3D 불상 출처
+
+국립중앙박물관 소장 「금동불좌상·금동보살입상」(덕수2116)
+공공누리 제1유형(출처표시)
+
+공식 소장품 및 3D 데이터 안내
+https://www.museum.go.kr/MUSEUM/contents/M0505000000.do?relicId=1116&schM=view&searchId=search
+
+공식 3D 데이터 내려받기
+https://www.museum.go.kr/afile/fileDownloadById/31664
+
+공공누리 제1유형 이용조건
+https://www.kogl.or.kr/info/licenseType1.do
+
+공식 배포 자료 중 2023년 1월자로 기록된 금동불좌상 OBJ(duk002116_002_30000)와 색상·표면 텍스처를 사용했습니다.
+웹에서 표시할 수 있도록 GLB로 변환하고, 크기와 원점을 맞추고, 텍스처 해상도를 조정했습니다.

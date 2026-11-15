@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#343b2b">
+  <meta name="description" content="돌길을 따라 걷고, 절하고, 염주를 굴리는 산사 재현 프로젝트.">
+  <title>산사, 잠깐 쉬어가요</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <main id="game" aria-label="산사">
+    <canvas id="world" aria-label="청연당과 산책길이 있는 3D 산사"></canvas>
+    <div id="labels" aria-hidden="true"></div>
+
+    <header class="hud">
+      <div class="glass cluster">
+        <button id="exit" class="icon-button" aria-label="산사 나가기" data-icon="exit"></button>
+        <button id="places" class="icon-button" aria-label="산사 둘러보기" aria-haspopup="dialog" data-icon="map"></button>
+        <button id="rooms" class="room-button" aria-label="산사 서버 선택" aria-haspopup="dialog">산사 <small id="room-number">01</small><span data-icon="down"></span></button>
+      </div>
+      <div class="hud-right">
+        <div class="glass cluster">
+          <button id="support" class="icon-button" aria-label="공양미 보태기" aria-haspopup="dialog"><span class="rice">🍚</span></button>
+          <button id="sound" class="icon-button sound" aria-label="소리 켜기" aria-pressed="false" data-icon="mute"></button>
+          <button id="settings" class="icon-button" aria-label="설정" aria-haspopup="dialog" data-icon="settings"></button>
+        </div>
+        <button id="chant" class="glass pill" aria-pressed="false">염불 듣기</button>
+      </div>
+    </header>
+
+    <p id="hint" class="hint"><span class="desktop-hint">바닥 클릭 · 드래그로 둘러보기 · 휠로 확대/축소</span><span class="touch-hint">바닥 터치 · 밀어서 둘러보기 · 두 손가락으로 확대/축소</span></p>
+    <div id="toast" class="glass pill toast" role="status" hidden></div>
+    <div class="action-area">
+      <button id="stop-travel" class="glass pill" hidden>이동 멈추기</button>
+      <button id="interact" class="glass pill" hidden></button>
+      <nav class="glass actions" aria-label="산사에서 할 일">
+        <button id="greet" aria-label="합장 인사"><span data-icon="greet"></span>합장</button>
+        <button id="bow" aria-pressed="false"><span data-icon="bow"></span><span id="bow-text">절하기</span></button>
+        <button id="moktak" aria-label="목탁 열기" aria-pressed="false"><span data-icon="moktak"></span>목탁</button>
+        <button id="beads" aria-label="염주 돌리기" aria-pressed="false"><span data-icon="beads"></span>염주</button>
+      </nav>
+    </div>
+
+    <section id="practice" hidden aria-label="수행">
+      <div class="practice-shade"></div>
+      <div class="practice-body">
+        <button id="practice-object" class="practice-object" aria-label="염주 한 알 굴리기"></button>
+        <div class="practice-count" aria-live="polite"><strong id="count">0</strong><span id="count-unit"> / 108</span><small id="round">첫 번째 바퀴</small><small id="practice-hint">잡고 쓸어 넘기기</small></div>
+      </div>
+      <div class="glass practice-tools">
+        <button id="practice-close" class="pill">← &nbsp;접기</button>
+        <button id="practice-sound" class="icon-button sound" aria-label="소리 켜기" aria-pressed="false" data-icon="mute"></button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="panel" class="glass panel" aria-labelledby="panel-title">
+    <header class="panel-header"><h2 id="panel-title"></h2><button id="panel-close" class="icon-button" aria-label="닫기" data-icon="close"></button></header>
+    <div id="panel-content" class="panel-content"></div>
+  </dialog>
+  <section id="entry" class="entry" aria-label="입장 준비">
+    <span class="mark" data-icon="temple"></span>
+    <h1>산사</h1>
+    <p id="entry-message">산사에 들어갈 준비를 하고 있어요.</p>
+    <progress id="progress" max="4" value="1" aria-label="입장 준비 단계"></progress>
+    <p>잠시 후 돌길을 따라 산사를 둘러볼 수 있어요.</p>
+    <button id="enter" hidden>다시 들어가기</button>
+  </section>
+  <noscript>산사에 들어가려면 브라우저의 JavaScript를 켜주세요.</noscript>
+</body>
+</html>
