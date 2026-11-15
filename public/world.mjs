@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CUSHION_COLUMNS, CUSHION_ROWS, CUSHIONS } from './hall-layout.mjs';
+import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 
 const TAU = Math.PI * 2;
 const BOW_SECONDS = 2.6;
@@ -14,6 +15,18 @@ const roundGeometry = new THREE.SphereGeometry(1, 24, 16);
 const lowSphere = new THREE.IcosahedronGeometry(1, 1);
 const cylinderGeometry = new THREE.CylinderGeometry(1, 1, 1, 20);
 const coffeeCupGeometry = new THREE.CylinderGeometry(1, 0.76, 1, 16);
+const helmetGeometry = new THREE.SphereGeometry(1, 20, 12, 0, TAU, 0, Math.PI / 2);
+
+const workTileProfile = new THREE.Shape();
+workTileProfile.moveTo(-0.25, 0.015);
+workTileProfile.quadraticCurveTo(0, 0.18, 0.25, 0.015);
+workTileProfile.lineTo(0.25, -0.021);
+workTileProfile.quadraticCurveTo(0, 0.127, -0.25, -0.021);
+workTileProfile.closePath();
+const workTileGeometry = new THREE.ExtrudeGeometry(workTileProfile, {
+  depth: 0.575, bevelEnabled: true, bevelSize: 0.008, bevelThickness: 0.009, bevelSegments: 1, curveSegments: 9,
+});
+workTileGeometry.translate(0, 0, -0.2875);
 
 function material(color, extra = {}) {
   return new THREE.MeshStandardMaterial({ color, roughness: 0.82, ...extra });
@@ -504,11 +517,17 @@ const CAFE_BENCHES = [
   { x: 11.49, z: 16.81, angle: 0.23 },
   { x: 16.98, z: 16.58, angle: -0.26 }
 ];
+const WORK_BLOCK = { x: WORK_DROP.x, z: -32.1 };
 
 function cafeSightlineX(x, z) {
   const offsetX = x - CAFE_PICKUP.x;
   const offsetZ = z - CAFE_PICKUP.z;
   return offsetX > -4 && offsetX < 4.6 && offsetZ > -1.8 && offsetZ < 15 ? x + 9.1 : x;
+}
+
+function constructionTreeX(x, z) {
+  if (z > -14 || z < -39 || x < -12.2 || x > 7.4) return x;
+  return x < WORK_BLOCK.x ? x - 11.5 : x + 12.3;
 }
 
 function inCafeApron(x, z) {
@@ -526,7 +545,7 @@ function cafeDeckHeight(x, z) {
 }
 
 const PAGODA = { x: -10.6, z: 13.05, radius: 2.86 };
-const EXTERIOR_BOUNDS = { minX: -24, maxX: 24, minZ: -23, maxZ: 36 };
+const EXTERIOR_BOUNDS = { minX: -24, maxX: 24, minZ: -38, maxZ: 36 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
 const DESTINATIONS = {
   entrance: { x: -2.8, z: 25.3 },
@@ -539,7 +558,7 @@ const DESTINATIONS = {
   persimmon: { x: 17.35, z: -1.3 },
   bell: { x: 10.34, z: 3.1 },
   pagoda: { x: PAGODA.x + PAGODA.radius, z: PAGODA.z },
-  works: { x: 21, z: -4.6 },
+  works: { x: WORK_DROP.x, z: WORK_DROP.z },
 };
 
 const FIXED_POSTS = [
@@ -565,6 +584,8 @@ function isWalkable(x, z, bounds) {
   if (withinRect(Math.abs(x), z, 3.51, 11.37, -11.49, -10.85)) return false;
   if (withinRect(x, z, 12.38, 16.58, 13.87, 15.16)) return false;
   if (withinRect(x, z, 11.11, 13.06, -0.16, 1.69)) return false;
+  if (withinRect(x, z, WORK_BLOCK.x - 7.43, WORK_BLOCK.x + 7.43, -27.74, -27.02)) return false;
+  if (withinRect(x, z, WORK_BLOCK.x - 4.85, WORK_BLOCK.x + 4.85, -35.0, -28.85)) return false;
   if (withinEllipse(x, z, 17.65, -12.75, 4.95, 4.42)) return false;
   if (withinEllipse(x, z, -24.54, -16.5, 4.29, 10.28)) return false;
   return !FIXED_POSTS.some(([px, pz]) => Math.pow(px - x, 2) + Math.pow(pz - z, 2) < 0.52 * 0.52);
@@ -923,7 +944,7 @@ function landscape(scene, renderer) {
   for (let i = 0; i < 135; i++) {
     const woodlandX = i < 62 ? (i % 2 ? 1 : -1) * (13.7 + random() * 24) : (random() - 0.5) * 98;
     const z = i < 62 ? -12 + random() * 46 : -59 + random() * 44;
-    const x = cafeSightlineX(woodlandX, z);
+    const x = constructionTreeX(cafeSightlineX(woodlandX, z), z);
     const h = 3.5 + random() * 7.5;
     const color = crownColors[i % crownColors.length];
     trunks.push([x, h * 0.43, z, 0.09 + h * 0.017, h * 0.86, 0.09 + h * 0.017, random() * TAU, (random() - 0.5) * 0.23, i % 3 ? 0x594d3c : 0x72644d]);
@@ -1126,7 +1147,8 @@ function autumnMaples(parent) {
   const placements = [
     [-10.9, 27.2, 7.2, 0xb23224], [13.2, 23.0, 7.7, 0xe39724], [-12.4, 16.3, 6.1, 0xbe4b24],
     [-11.9, 8.2, 5.9, 0xd4a050], [13.1, 11.7, 6.8, 0xbb673e], [-13.7, 2.0, 7.1, 0x987c48],
-    [16.6, 4.9, 6.8, 0x9d7749], [-17.2, 18.9, 6.4, 0xca9148], [17.1, 30.4, 8.2, 0xb36d44]
+    [16.6, 4.9, 6.8, 0x9d7749], [-17.2, 18.9, 6.4, 0xca9148], [17.1, 30.4, 8.2, 0xb36d44],
+    [-13.8, -29.6, 7.9, 0xbd432b], [6.9, -30.4, 7.7, 0xb7482d], [10.7, -34.8, 9.2, 0xbc6936]
   ];
   for (const [mapleX, z, h, color] of placements) {
     const x = cafeSightlineX(mapleX, z);
@@ -1330,6 +1352,191 @@ function createCafe(garden, renderer, mats) {
   return { cat, stock };
 }
 
+function constructionSign(renderer) {
+  const map = texture(renderer, 512, 192, (ctx, width, height) => {
+    ctx.fillStyle = '#e8e4cb';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#536854';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(10, 10, width - 20, height - 20);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(17, 17, width - 34, height - 34);
+    ctx.fillStyle = '#394a3b';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '800 66px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.fillText('공사 중', width * 0.5, height * 0.44);
+    ctx.font = '600 26px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.fillText('관계자 외 출입 금지', width * 0.5, height * 0.75);
+  });
+  return material(0xffffff, { map });
+}
+
+function constructionTiles(parent, x, y, z, slate, timber) {
+  const pile = new THREE.Group();
+  pile.position.set(x, y, z);
+  parent.add(pile);
+  for (const offset of [-0.67, 0, 0.67]) box(pile, timber, offset, 0.055, 0, 0.13, 0.11, 1.08);
+  for (const offset of [-0.31, 0.30]) box(pile, timber, 0, 0.12, offset, 1.72, 0.10, 0.16);
+  for (let col = -1; col <= 1; col++) {
+    for (let layer = 0; layer < (col === 0 ? 4 : 3); layer++) {
+      const tile = mesh(pile, workTileGeometry, slate, col * 0.50, 0.17 + layer * 0.072, -layer * 0.031, 0.94, 1, 1.07);
+      tile.rotation.y = -col * 0.022 + 0.018 * layer;
+    }
+  }
+}
+
+function constructionHelmet(parent, paint, brim) {
+  const helmet = new THREE.Group();
+  parent.add(helmet);
+  mesh(helmet, helmetGeometry, paint, 0, 0.014, -0.012, 0.305, 0.181, 0.264);
+  cylinder(helmet, brim, 0, 0.010, 0.012, 0.333, 0.035, 0.297);
+  sphere(helmet, paint, 0, 0.014, 0.205, 0.234, 0.018, 0.136);
+  box(helmet, paint, 0, 0.174, -0.029, 0.049, 0.041, 0.152);
+  return helmet;
+}
+
+function createConstruction(garden, renderer, mats) {
+  const work = new THREE.Group();
+  work.position.set(WORK_BLOCK.x, 0, WORK_BLOCK.z);
+  garden.add(work);
+  const plank = material(0xc2ab83);
+  const cedar = material(0x685540);
+  const plaster = material(0xd2c5a9);
+  const slate = material(0x435663);
+  const roofEdge = material(0x344651);
+  const fence = material(0x516a76);
+  const steel = material(0x8a9b9d);
+  const grid = material(0x849399);
+  const hazard = material(0xc4a250);
+  const gravel = material(0xa39777, { roughness: 1 });
+  const gravelApron = mesh(work, new THREE.CircleGeometry(1, 40), gravel, 0, -0.023, 0.90, 9.65, 7.85, 1);
+  gravelApron.rotation.x = -Math.PI / 2;
+
+  box(work, mats.lowerStone, 0, 0.22, -0.26, 9.65, 0.44, 6.0).receiveShadow = true;
+  box(work, plaster, 0, 2.21, -2.82, 8.70, 3.67, 0.24);
+  box(work, plaster, -4.21, 2.21, -0.08, 0.23, 3.67, 5.52);
+  box(work, plaster, -0.42, 2.21, 2.62, 3.46, 3.67, 0.19);
+  box(work, plaster, -3.93, 2.21, 2.62, 0.55, 3.67, 0.19);
+  box(work, cedar, -2.46, 3.96, 2.64, 2.31, 0.29, 0.30);
+  box(work, cedar, -2.47, 0.56, 2.61, 2.33, 0.23, 0.44);
+  for (const x of [-4.38, -3.55, -1.42, 1.45, 4.38]) {
+    box(work, cedar, x, 2.21, 2.64, 0.24, 3.65, 0.27).castShadow = true;
+  }
+  for (const x of [-4.38, -1.41, 1.48, 4.36]) box(work, cedar, x, 2.22, -2.90, 0.24, 3.63, 0.24);
+  for (const z of [-2.89, 2.66]) {
+    box(work, cedar, 0, 4.07, z, 9.26, 0.31, 0.31).castShadow = true;
+    box(work, plank, 0, 4.29, z, 9.52, 0.19, 0.48);
+  }
+  box(work, plank, 0, 4.29, 0, 9.51, 0.24, 0.23);
+  box(work, cedar, 0, 1.93, -2.68, 8.62, 0.11, 0.12);
+  for (const x of [-3.21, -0.82, 0.04, 0.93]) box(work, cedar, x, 2.28, 2.73, 0.067, 3.41, 0.052);
+  for (const y of [1.01, 2.20, 3.29]) box(work, cedar, -0.45, y, 2.72, 3.34, 0.072, 0.047);
+  box(work, mats.stone, -2.51, 0.16, 3.0, 2.41, 0.32, 0.43);
+
+  const roofSections = [];
+  function tileRoof(panel, center, width) {
+    box(panel, slate, center, 0.088, 0, width, 0.127, 3.79).castShadow = true;
+    const seams = [];
+    for (let x = center - width / 2 + 0.10; x < center + width / 2; x += 0.21) seams.push([x, 0.159, 0, 0.052, 0.071, 3.79]);
+    batch(panel, boxGeometry, roofEdge, seams);
+  }
+  for (const side of [-1, 1]) {
+    const slope = new THREE.Group();
+    slope.position.set(0, 5.01, side * 1.69);
+    slope.rotation.x = side * 0.328;
+    work.add(slope);
+    const frames = [];
+    for (let i = -20; i <= 20; i++) frames.push([i * 0.23, -0.044, 0, 0.115, 0.17, 3.72]);
+    batch(slope, boxGeometry, plank, frames);
+    const width = side > 0 ? 5.65 : 9.62;
+    const startX = side > 0 ? -1.96 : 0;
+    tileRoof(slope, startX, width);
+    if (side > 0) {
+      for (let i = 0; i < 5; i++) {
+        const section = new THREE.Group();
+        section.visible = false;
+        slope.add(section);
+        tileRoof(section, 0.865 + (i + 0.5) * 0.788, 0.788);
+        roofSections.push(section);
+      }
+    }
+    box(slope, cedar, 0, -0.06, side * 1.858, 9.73, 0.129, 0.13);
+  }
+  box(work, roofEdge, -0.18, 5.69, 0, 9.58, 0.20, 0.28);
+
+  for (const x of [1.74, 4.55, 6.14]) {
+    for (const z of [0.66, 3.18]) {
+      cylinder(work, steel, x, 2.42, z, 0.071, 4.85);
+      box(work, roofEdge, x, 0.06, z, 0.24, 0.10, 0.24);
+    }
+    for (const y of [0.66, 2.41, 4.30]) beamBetween(work, steel, [x, y, 0.61], [x, y, 3.24], 0.045);
+  }
+  for (const z of [0.68, 3.19]) {
+    for (const y of [0.66, 2.41, 4.30]) beamBetween(work, steel, [1.70, y, z], [6.23, y, z], 0.052);
+    beamBetween(work, steel, [1.74, 0.74, z], [4.55, 2.45, z], 0.048);
+    beamBetween(work, steel, [1.74, 2.42, z], [4.55, 4.32, z], 0.048);
+    beamBetween(work, steel, [4.55, 0.74, z], [6.14, 2.42, z], 0.048);
+    beamBetween(work, steel, [6.14, 2.42, z], [4.55, 4.32, z], 0.048);
+  }
+  for (let i = 0; i < 7; i++) box(work, plank, 3.94, 2.46, 0.91 + i * 0.317, 4.33, 0.085, 0.295);
+
+  const rods = [];
+  const stripe = [];
+  for (let p = -3; p <= 3; p++) {
+    const x = p * 2.10;
+    for (const dx of [-1.03, 1.03]) box(work, fence, x + dx, 1.09, 4.70, 0.10, 2.02, 0.16);
+    box(work, fence, x, 0.60, 4.70, 2.05, 0.98, 0.079);
+    for (const y of [0.27, 1.06, 2.08]) box(work, fence, x, y, 4.70, 2.07, 0.10, 0.14);
+    for (let i = -4; i <= 4; i++) rods.push([x + i * 0.228, 1.58, 4.714, 0.019, 0.99, 0.023]);
+    for (let i = 0; i < 5; i++) rods.push([x, 1.13 + i * 0.206, 4.712, 2.01, 0.021, 0.025]);
+    box(work, roofEdge, x, 0.44, 4.751, 2.04, 0.128, 0.014);
+    for (let i = -4; i <= 4; i++) stripe.push([x + i * 0.217, 0.44, 4.766, 0.087, 0.135, 0.019, 0, -0.45]);
+  }
+  batch(work, boxGeometry, grid, rods);
+  batch(work, boxGeometry, hazard, stripe);
+  box(work, roofEdge, 0, 1.63, 4.792, 3.05, 1.12, 0.075);
+  box(work, constructionSign(renderer), 0, 1.63, 4.841, 2.93, 1.02, 0.026);
+
+  const warmPaper = material(0xe3c893, { emissive: 0xad7b3d, emissiveIntensity: 0.32 });
+  const lanternWood = material(0x44352a);
+  const coneOrange = material(0xd07136);
+  const coneGeometry = new THREE.CylinderGeometry(0.14, 1, 1, 12);
+  for (const side of [-1, 1]) {
+    const x = side * 2.43;
+    box(work, mats.lowerStone, x, 0.085, 5.60, 0.76, 0.17, 0.71);
+    box(work, lanternWood, x, 0.41, 5.60, 0.55, 0.62, 0.47);
+    box(work, warmPaper, x, 0.46, 5.845, 0.41, 0.39, 0.025);
+    for (const dx of [-0.132, 0.132]) box(work, lanternWood, x + dx, 0.46, 5.869, 0.025, 0.42, 0.036);
+    box(work, lanternWood, x, 0.75, 5.60, 0.69, 0.11, 0.58);
+    box(work, roofEdge, side * 5.18, 0.045, 5.36, 0.41, 0.08, 0.405);
+    mesh(work, coneGeometry, coneOrange, side * 5.18, 0.28, 5.36, 0.159, 0.48, 0.159);
+    mesh(work, coneGeometry, plaster, side * 5.18, 0.32, 5.36, 0.105, 0.092, 0.105);
+  }
+  constructionTiles(work, 1.58, 0, 5.24, slate, cedar);
+  constructionTiles(garden, WORK_PICKUP.x + 0.36, 0, WORK_PICKUP.z - 1.0, slate, cedar);
+  constructionTiles(garden, WORK_PICKUP.x + 2.08, 0, WORK_PICKUP.z - 1.02, slate, cedar);
+  for (const x of [WORK_PICKUP.x - 0.63, WORK_PICKUP.x + 2.80]) cylinder(garden, cedar, x, 0.51, WORK_PICKUP.z - 1.66, 0.065, 1.02);
+  beamBetween(garden, hazard, [WORK_PICKUP.x - 0.63, 0.63, WORK_PICKUP.z - 1.66], [WORK_PICKUP.x + 2.80, 0.63, WORK_PICKUP.z - 1.66], 0.061, boxGeometry);
+  const locker = new THREE.Group();
+  locker.position.set(WORK_HAT.x - 0.31, 0, WORK_HAT.z - 0.60);
+  garden.add(locker);
+  box(locker, fence, 0, 0.28, 0, 1.00, 0.56, 0.66).receiveShadow = true;
+  box(locker, steel, 0, 0.59, 0, 1.04, 0.075, 0.70);
+  box(locker, roofEdge, 0, 0.36, 0.338, 0.26, 0.065, 0.027);
+  const displayedHat = constructionHelmet(locker, material(0xbac1bc), material(0xa4aca9));
+  displayedHat.position.set(-0.13, 0.64, -0.035);
+  displayedHat.scale.setScalar(0.85);
+  displayedHat.rotation.y = -0.28;
+  box(locker, coneOrange, 0.29, 0.655, 0.025, 0.30, 0.069, 0.26);
+  box(locker, plaster, 0.29, 0.691, 0.05, 0.302, 0.009, 0.038);
+
+  const worker = avatar(garden, 0xa4a298);
+  worker.root.scale.setScalar(0.88);
+  const shift = { x: WORK_BLOCK.x + 4.17, z: WORK_DROP.z + 0.33, angle: -0.57, action: 'carry', workwear: true };
+  return { worker, shift, roofSections };
+}
+
 function createGardens(parent, renderer, mats) {
   const garden = new THREE.Group();
   parent.add(garden);
@@ -1371,7 +1578,9 @@ function createGardens(parent, renderer, mats) {
     [[-12.1, 7.5], [-14.3, 3.1], [-15.05, -1.9], [-18.8, -8.35], [-19.8, -15.6]],
     [[11.05, 13.3], [13.6, 11.70], [15.4, 5.15], [16.7, -0.75], [16.8, -8.15]],
     [[9.23, 17.20], [11.1, 16.53], [12.56, 15.88], [CAFE_PICKUP.x, CAFE_PICKUP.z]],
-    [[18.1, -1.1], [19.8, -2.4], [21.1, -4.6]]
+    [[-13.3, -10.55], [-12.9, -15.65], [-7.8, -18.5], [-4.9, -22.8], [WORK_DROP.x, WORK_DROP.z]],
+    [[-12.3, -15.2], [-7.5, -15.65], [-3.1, -14.75], [WORK_HAT.x, WORK_HAT.z], [WORK_PICKUP.x, WORK_PICKUP.z]],
+    [[14.7, -10.3], [12.15, -14.5], [7.10, -15.4], [WORK_PICKUP.x, WORK_PICKUP.z]],
   ];
   for (const points of trails) {
     const curve = new THREE.CatmullRomCurve3(points.map(([x, z]) => new THREE.Vector3(x, 0.019, z)));
@@ -1451,18 +1660,8 @@ function createGardens(parent, renderer, mats) {
   const rackTop = box(rack, mats.deepRed, 0, 2.46, 0, 4.65, 0.08, 1.68);
   rackTop.rotation.x = -0.11;
 
-  const works = new THREE.Group();
-  works.position.set(22.27, 0, -4.82);
-  garden.add(works);
-  for (let i = -2; i <= 2; i++) {
-    const z = i * 0.54;
-    box(works, mats.panel, 0.44, 0.17, z, 2.23, 0.29, 0.31).rotation.y = i * 0.03;
-    box(works, mats.wood, 0.22, 0.38, z, 1.91, 0.14, 0.24).rotation.y = -i * 0.025;
-  }
-  for (const z of [-1.46, 1.46]) box(works, mats.dark, -0.15, 0.56, z, 0.12, 1.12, 0.12);
-  const rail = box(works, mats.ivory, -0.15, 0.84, 0, 0.11, 0.13, 3.12);
-  rail.rotation.x = 0.055;
-  return { waterMap, cafe };
+  const works = createConstruction(garden, renderer, mats);
+  return { waterMap, cafe, works };
 }
 
 function avatar(scene, palette = 0xb6afa0) {
@@ -1534,6 +1733,22 @@ function avatar(scene, palette = 0xb6afa0) {
   sphere(head, skin, 0, -0.060, 0.257, 0.045, 0.040, 0.042);
   tube(head, eye, [[-0.041, -0.126, 0.230], [0, -0.142, 0.231], [0.043, -0.125, 0.230]], 0.009, 7);
 
+  const helmet = constructionHelmet(head, material(0xbcc3bf), material(0x9ca7a6));
+  helmet.position.y = 0.150;
+  helmet.visible = false;
+  const orangeVest = material(0xd17036);
+  const reflector = material(0xc4c5ac);
+  const vest = new THREE.Group();
+  torso.add(vest);
+  for (const side of [-1, 1]) {
+    box(vest, orangeVest, 0, 0.252, side * 0.147, 0.42, 0.343, 0.141);
+    box(vest, reflector, 0, 0.158, side * 0.223, 0.413, 0.053, 0.012);
+    for (const x of [-0.124, 0.124]) box(vest, reflector, x, 0.30, side * 0.222, 0.039, 0.248, 0.012);
+  }
+  vest.visible = false;
+  const workTile = mesh(torso, workTileGeometry, material(0x4c6675), 0.005, 0.297, 0.407, 0.94, 0.98, 1.03);
+  workTile.rotation.y = Math.PI / 2;
+  workTile.visible = false;
   const coffeeMount = new THREE.Group();
   coffeeMount.position.set(0.034, -0.289, 0.063);
   arms[1].add(coffeeMount);
@@ -1542,7 +1757,7 @@ function avatar(scene, palette = 0xb6afa0) {
   cup.visible = false;
   const shadow = mesh(root, new THREE.CircleGeometry(0.44, 28), new THREE.MeshBasicMaterial({ color: 0x413e2a, opacity: 0.16, transparent: true, depthWrite: false }), 0, 0.009, 0, 1, 1, 0.87);
   shadow.rotation.x = -Math.PI / 2;
-  return { root, body, torso, head, arms, legs, shadow, coffeeMount, cup, coffeeHeld: false, sip: 0, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
+  return { root, body, torso, head, arms, legs, shadow, helmet, vest, workTile, workwear: false, tileHeld: false, coffeeMount, cup, coffeeHeld: false, sip: 0, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
 }
 
 function prepareAltarScan(scan, scale, mirrored = false) {
@@ -1579,6 +1794,8 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   const delta = Math.hypot(input.x - root.position.x, input.z - root.position.z);
   const speed = Math.min(1, delta / Math.max(dt, 0.009) / (immediate ? 2.1 : 3.5));
   const bowing = ['bow', 'prostrate', 'jeol', 'bowing', '108', '절하기'].includes(action);
+  const carryingTile = Boolean(input.tileHeld ?? object.tileHeld) || action === 'carry';
+  const wearingWorkwear = carryingTile || Boolean(input.workwear ?? object.workwear);
   const walking = !bowing && (action === 'walk' || action === 'walking' || action === 'move' || speed > 0.065);
   const sipping = action === 'sip' || action === 'sip-sit';
   const seated = ['sit', 'seated', 'kneel', 'sitting', 'sip-sit'].includes(action);
@@ -1622,7 +1839,16 @@ function stepAvatar(object, input, dt, time, immediate = false) {
     arms[i].rotation.z = sign * (0.12 - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
   }
   object.sip = THREE.MathUtils.lerp(object.sip, sipping ? 1 : 0, 1 - Math.exp(-10 * dt));
-  object.cup.visible = object.coffeeHeld && !bowing;
+  object.helmet.visible = wearingWorkwear;
+  object.vest.visible = wearingWorkwear;
+  object.workTile.visible = carryingTile && !bowing;
+  object.cup.visible = object.coffeeHeld && !bowing && !carryingTile;
+  if (object.workTile.visible) {
+    for (let i = 0; i < 2; i++) {
+      arms[i].rotation.x = -1.39;
+      arms[i].rotation.z = i === 0 ? 0.33 : -0.33;
+    }
+  }
   if (object.cup.visible) {
     const hand = arms[1];
     hand.rotation.x = -1.21 - 1.05 * object.sip - 0.14 * stride;
@@ -1673,7 +1899,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   pagoda(outdoors, mats);
   sidePavilion(outdoors, mats);
   autumnMaples(outdoors);
-  const { waterMap, cafe } = createGardens(outdoors, renderer, mats);
+  const { waterMap, cafe, works } = createGardens(outdoors, renderer, mats);
   let disposed = false;
   const modelLoader = import('./vendor/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader());
   function installAltarScan(file, install) {
@@ -1710,6 +1936,14 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const hit = new THREE.Vector3();
   const screen = new THREE.Vector3();
   const pickSphere = new THREE.Sphere();
+  const workTargetBounds = [
+    ['gear', WORK_HAT.x - 0.31, 0.46, WORK_HAT.z - 0.60, 1.08, 0.97, 0.72],
+    ['pickup', WORK_PICKUP.x + 0.36, 0.29, WORK_PICKUP.z - 1, 1.80, 0.62, 1.16],
+    ['pickup', WORK_PICKUP.x + 2.08, 0.29, WORK_PICKUP.z - 1.02, 1.76, 0.62, 1.16],
+    ['deliver', WORK_BLOCK.x + 1.58, 0.29, WORK_BLOCK.z + 5.24, 1.81, 0.62, 1.16],
+  ].map(([id, x, y, z, width, height, depth]) => ({
+    id, bounds: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, y, z), new THREE.Vector3(width, height, depth)),
+  }));
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
   const cafeFloor = new THREE.Plane(UP, -CAFE_DECK_HEIGHT);
@@ -1717,6 +1951,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   let height = 0;
   let time = 0;
   let yaw = 0;
+  let viewYaw = 0;
   let elevation = 0.18;
   let distance = 10.5;
   let first = true;
@@ -1729,6 +1964,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
 
   function resetCamera() {
     yaw = 0;
+    viewYaw = 0;
     elevation = exterior ? 0.18 : 0.36;
     distance = exterior ? 10.5 : 9.3;
     first = true;
@@ -1753,6 +1989,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     waterMap.offset.set(time * 0.006, time * 0.004);
     cafe.cat.tail.rotation.y = Math.sin(time * 1.24) * 0.20;
     cafe.cat.head.rotation.y = Math.sin(time * 0.62) * 0.13;
+    stepAvatar(works.worker, works.shift, dt, time, true);
     size();
     stepAvatar(local, player, dt, time, true);
     const active = new Set();
@@ -1778,21 +2015,26 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     const follow = first ? 1 : 1 - Math.exp(-5.5 * dt);
     const cafeDistance = Math.hypot(player.x - CAFE_PICKUP.x, player.z - CAFE_PICKUP.z);
     const cafeFocus = 1 - THREE.MathUtils.smoothstep(cafeDistance, 2.4, 5.2);
-    const framedDistance = distance * (1 - 0.29 * cafeFocus);
+    const supplyDistance = Math.min(Math.hypot(player.x - WORK_HAT.x, player.z - WORK_HAT.z), Math.hypot(player.x - WORK_PICKUP.x, player.z - WORK_PICKUP.z));
+    const supplyFocus = 1 - THREE.MathUtils.smoothstep(supplyDistance, 1.25, 5.0);
+    const framingYaw = yaw + 1.36 * supplyFocus;
+    const framedDistance = distance * (1 - 0.29 * cafeFocus - 0.22 * supplyFocus);
     const leadDistance = Math.min(3.35, framedDistance * (exterior ? 0.224 : 0.31));
     const nearAltar = clamp((player.z + 5) / 6, 0.0, 1);
     const lead = leadDistance * (0.45 + nearAltar * 0.55);
-    desired.set(player.x - Math.sin(yaw) * lead, local.root.position.y + (exterior ? 1.89 : 1.55), player.z - Math.cos(yaw) * lead);
+    desired.set(player.x - Math.sin(framingYaw) * lead, local.root.position.y + (exterior ? 1.89 : 1.55), player.z - Math.cos(framingYaw) * lead);
     target.lerp(desired, follow);
     const portraitScale = camera.aspect < 1 ? 0.83 : 1;
     const adjustedDistance = framedDistance * portraitScale;
     const horizontal = Math.cos(elevation) * adjustedDistance;
-    desired.set(target.x + Math.sin(yaw) * horizontal, target.y + Math.sin(elevation) * adjustedDistance, target.z + Math.cos(yaw) * horizontal);
+    desired.set(target.x + Math.sin(framingYaw) * horizontal, target.y + Math.sin(elevation) * adjustedDistance, target.z + Math.cos(framingYaw) * horizontal);
+    if (supplyFocus > 0 && player.z < -13.28 && Math.abs(desired.x) < 12.8) desired.z = Math.min(desired.z, -13.28);
     if (desired.y > 5.95 && desired.z < 4.46 && desired.z > -13.5 && Math.abs(desired.x) < 13.2) desired.y = 5.95;
     desired.z = Math.max(exterior ? -38 : -10.2, desired.z);
     viewPosition.lerp(desired, follow);
     camera.position.copy(viewPosition);
     camera.lookAt(target);
+    viewYaw = Math.atan2(viewPosition.x - target.x, viewPosition.z - target.z);
     first = false;
     renderer.render(scene, camera);
   }
@@ -1842,6 +2084,20 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     return obstructed ? null : selected;
   }
 
+  function pickWork(clientX, clientY) {
+    if (!pointRay(clientX, clientY)) return null;
+    let selected = null;
+    let best = Infinity;
+    for (const { id, bounds } of workTargetBounds) {
+      if (!ray.ray.intersectBox(bounds, hit)) continue;
+      const distance = hit.distanceTo(ray.ray.origin);
+      if (distance >= best) continue;
+      best = distance;
+      selected = id;
+    }
+    return selected;
+  }
+
   function project(x, z, y = 1.67) {
     screen.set(x, floorHeight(x, z) + y, z).project(camera);
     return {
@@ -1862,7 +2118,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     const unique = new Set();
     object.root.traverse(node => {
       if (node.material) unique.add(node.material);
-      if (node.geometry && ![boxGeometry, roundGeometry, lowSphere, cylinderGeometry, coffeeCupGeometry].includes(node.geometry)) node.geometry.dispose();
+      if (node.geometry && ![boxGeometry, roundGeometry, lowSphere, cylinderGeometry, coffeeCupGeometry, helmetGeometry, workTileGeometry].includes(node.geometry)) node.geometry.dispose();
     });
     unique.forEach(mat => mat.dispose());
   }
@@ -1891,6 +2147,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     update,
     moveTarget,
     pickPeer,
+    pickWork,
     setRoom,
     project,
     nearestCushion,
@@ -1898,6 +2155,16 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     hallEntrance: HALL_ENTRANCE,
     cafePickup: CAFE_PICKUP,
     cafeBenches: CAFE_BENCHES,
+    workHat: WORK_HAT,
+    workPickup: WORK_PICKUP,
+    workDrop: WORK_DROP,
+    setWorkState({ completed, goal, wearing, holding } = {}) {
+      if (typeof wearing === 'boolean') local.workwear = wearing;
+      if (typeof holding === 'boolean') local.tileHeld = holding;
+      if (!Number.isFinite(completed) || !Number.isFinite(goal) || goal <= 0) return;
+      const progress = clamp(completed / goal, 0, 1);
+      works.roofSections.forEach((section, index) => { section.visible = progress >= (index + 1) / works.roofSections.length; });
+    },
     setCoffeeState(localHeld, stockCount) {
       local.coffeeHeld = Boolean(localHeld);
       if (!Number.isFinite(stockCount)) return;
@@ -1925,14 +2192,14 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     },
     walkVector(dx, dz) {
       const size = Math.hypot(dx, dz) || 1;
-      return { x: (dx * Math.cos(yaw) + dz * Math.sin(yaw)) / size, z: (-dx * Math.sin(yaw) + dz * Math.cos(yaw)) / size };
+      return { x: (dx * Math.cos(viewYaw) + dz * Math.sin(viewYaw)) / size, z: (-dx * Math.sin(viewYaw) + dz * Math.cos(viewYaw)) / size };
     },
     capture() {
       renderer.render(scene, camera);
       return canvas.toDataURL('image/png');
     },
     captureMap() {
-      const bounds = { minX: -29, maxX: 29, minZ: -25, maxZ: 34 };
+      const bounds = { minX: -29, maxX: 29, minZ: -39, maxZ: 34 };
       const wide = (bounds.maxX - bounds.minX) * 0.5;
       const tall = (bounds.maxZ - bounds.minZ) * 0.5;
       const center = (bounds.minZ + bounds.maxZ) * 0.5;

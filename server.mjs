@@ -5,6 +5,8 @@ import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './public/hall-layout.mjs';
+import { prayerWindow } from './public/prayer-schedule.mjs';
+import { WORK_DROP, WORK_GOAL, WORK_HAT, WORK_PICKUP, WORK_REACH } from './public/work-layout.mjs';
 
 const publicDirectory = fileURLToPath(new URL('./public', import.meta.url));
 const mediaTypes = {
@@ -30,6 +32,10 @@ const mediaTypes = {
 const channels = new Map();
 const connections = new Map();
 const visitors = new Map();
+const roofProgress = new Map();
+const workStations = new Map([
+  ['gear', WORK_HAT], ['pickup', WORK_PICKUP], ['deliver', WORK_DROP], ['return', WORK_HAT],
+]);
 const coffeeKinds = ['regular', 'decaf'];
 const coffeePrice = 25;
 const cafePickup = { x: 14.03, z: 15.82 };
@@ -46,6 +52,13 @@ function sendEvent(response, event, data) {
   response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
+function sendJSON(response, status, data) {
+  response.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+  }).end(JSON.stringify(data));
+}
+
 function occupancy() {
   return [...channels.values()].filter(({ clients }) => clients.size)
     .map(({ room, region, instance, clients }) => ({ room, region, instance, count: clients.size }));
@@ -59,8 +72,16 @@ function broadcastOccupancy() {
 }
 
 function broadcastPeers(channel) {
-  const peers = [...channel.clients].flatMap(({ player, visitor }) =>
-    player ? [{ ...player, coffeeHeld: visitor.held }] : []);
+  const peers = [];
+  for (const client of channel.clients) {
+    if (!client.player) continue;
+    peers.push({
+      ...client.player,
+      coffeeHeld: client.visitor.held,
+      workwear: client.workwear,
+      tileHeld: channel.tileCarrier === client,
+    });
+  }
   for (const { response } of channel.clients) {
     sendEvent(response, 'peers', peers);
   }
@@ -80,6 +101,10 @@ function getChannelLabel(params, field, fallback) {
   return label.trim();
 }
 
+function channelKey(region, room, instance) {
+  return JSON.stringify([region, room, instance]);
+}
+
 function cafeState({ channel, visitor }) {
   const shared = {};
   const available = {};
@@ -95,10 +120,57 @@ function sendCafe(connection) {
   sendEvent(connection.response, 'cafe', cafeState(connection));
 }
 
+function workTarget(channel) {
+  if (channel.room !== 'maru') return null;
+  if ((roofProgress.get(channel.key) ?? 0) < WORK_GOAL) return channel;
+
+  let fallback = null;
+  for (let instance = 0; instance < CHANNEL_COUNT; instance++) {
+    const key = channelKey(channel.region, channel.room, instance);
+    if ((roofProgress.get(key) ?? 0) >= WORK_GOAL) continue;
+    const target = { key, instance };
+    if (channels.get(key)?.clients.size) return target;
+    fallback ??= target;
+  }
+  return fallback;
+}
+
+function workState(connection) {
+  const { channel } = connection;
+  const holding = channel.tileCarrier === connection;
+  const target = workTarget(channel);
+  let mode = 'paused';
+  if (channel.room === 'maru') {
+    if (!target) mode = 'complete';
+    else if (channel.tileCarrier && !holding) mode = 'waiting';
+    else mode = target.key === channel.key ? 'local' : 'shared';
+  }
+  return {
+    wearing: connection.workwear,
+    holding,
+    completed: roofProgress.get(channel.key) ?? 0,
+    goal: WORK_GOAL,
+    available: Boolean(target && !channel.tileCarrier),
+    mode,
+  };
+}
+
+function sendWork(connection) {
+  sendEvent(connection.response, 'work', workState(connection));
+}
+
+function broadcastWork(channel) {
+  for (const client of channel.clients) sendWork(client);
+}
+
 function disconnect(connection) {
   if (!connections.delete(connection.token)) return;
   const { channel, visitor } = connection;
   channel.clients.delete(connection);
+  if (channel.tileCarrier === connection) {
+    channel.tileCarrier = null;
+    broadcastWork(channel);
+  }
   if (visitor.connection === connection) {
     visitor.connection = null;
     visitor.disconnectedAt = Date.now();
@@ -134,7 +206,7 @@ function startPresence(response, params) {
     response.writeHead(400).end();
     return;
   }
-  const key = JSON.stringify([region, room, instance]);
+  const key = channelKey(region, room, instance);
   const channel = channels.get(key) ?? {
     key, room, region, instance, clients: new Set(), cups: { regular: new Map(), decaf: new Map() },
   };
@@ -157,7 +229,9 @@ function startPresence(response, params) {
     disconnect(previous);
     previous.response.end();
   }
-  const connection = { token, id, channel, visitor, response, player: null, reportedBows: null, bowRun: null };
+  const connection = {
+    token, id, channel, visitor, response, player: null, reportedBows: null, bowRun: null, workwear: false,
+  };
   if (resume) visitors.set(visitorKey, visitor);
   visitor.connection = connection;
   visitor.disconnectedAt = null;
@@ -171,6 +245,7 @@ function startPresence(response, params) {
   response.write('retry: 1500\n\n');
   sendEvent(response, 'session', { token });
   sendCafe(connection);
+  sendWork(connection);
   broadcastOccupancy();
   schedulePeers(channel);
 }
@@ -263,10 +338,7 @@ function cafeReply(response, status, connection, error) {
   const payload = {};
   if (connection) payload.coffee = cafeState(connection);
   if (error) payload.error = error;
-  response.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-  }).end(JSON.stringify(payload));
+  sendJSON(response, status, payload);
 }
 
 function cupFromOthers(cups, visitor) {
@@ -294,6 +366,7 @@ async function updateCafe(request, response) {
   if (kind !== undefined && !coffeeKinds.includes(kind)) {
     return cafeReply(response, 400, connection, 'invalid-kind');
   }
+  if (channel.tileCarrier === connection) return cafeReply(response, 409, connection, 'holding-tile');
   if (!player || Math.hypot(player.x - cafePickup.x, player.z - cafePickup.z) > 2.3) {
     return cafeReply(response, 409, connection, 'too-far');
   }
@@ -330,6 +403,78 @@ async function updateCafe(request, response) {
   return cafeReply(response, 200, connection);
 }
 
+function workReply(response, status, connection, { error, sentTo } = {}) {
+  const data = {};
+  if (connection) data.work = workState(connection);
+  if (sentTo) data.sentTo = sentTo;
+  if (error) data.error = error;
+  sendJSON(response, status, data);
+}
+
+async function updateWork(request, response) {
+  const connection = authorizedConnection(request);
+  if (!connection) return workReply(response, 401, null, { error: 'unauthorized' });
+  const state = await readJSON(request, response);
+  if (!state) return;
+  if (!connections.has(connection.token)) return workReply(response, 401, null, { error: 'unauthorized' });
+
+  const { action } = state;
+  const { channel, player, visitor } = connection;
+  const station = workStations.get(action);
+  if (!station) return workReply(response, 400, connection, { error: 'invalid-action' });
+  if (channel.room !== 'maru') return workReply(response, 409, connection, { error: 'unavailable' });
+  if (!player || Math.hypot(player.x - station.x, player.z - station.z) > WORK_REACH) {
+    return workReply(response, 409, connection, { error: 'too-far' });
+  }
+  if (visitor.held && action !== 'return') {
+    return workReply(response, 409, connection, { error: 'holding-coffee' });
+  }
+
+  const holding = channel.tileCarrier === connection;
+  if (action === 'gear' || action === 'return') {
+    if (action === 'return' && holding) return workReply(response, 409, connection, { error: 'has-tile' });
+    if (action === 'gear' && !workTarget(channel)) return workReply(response, 409, connection, { error: 'complete' });
+    connection.workwear = action === 'gear';
+    sendWork(connection);
+  } else if (action === 'pickup') {
+    if (!connection.workwear) return workReply(response, 409, connection, { error: 'needs-gear' });
+    if (holding) return workReply(response, 409, connection, { error: 'has-tile' });
+    if (channel.tileCarrier) return workReply(response, 409, connection, { error: 'busy' });
+    if (!workTarget(channel)) return workReply(response, 409, connection, { error: 'complete' });
+    channel.tileCarrier = connection;
+    broadcastWork(channel);
+  } else {
+    if (!holding) return workReply(response, 409, connection, { error: 'empty' });
+    const target = workTarget(channel);
+    channel.tileCarrier = null;
+    schedulePeers(channel);
+    if (!target) {
+      broadcastWork(channel);
+      return workReply(response, 409, connection, { error: 'complete' });
+    }
+
+    const completed = (roofProgress.get(target.key) ?? 0) + 1;
+    roofProgress.set(target.key, completed);
+    for (const nearby of channels.values()) {
+      if (nearby.room === channel.room && nearby.region === channel.region) broadcastWork(nearby);
+    }
+    const sentTo = target.key !== channel.key ? { instance: target.instance, completed, goal: WORK_GOAL } : undefined;
+    return workReply(response, 200, connection, { sentTo });
+  }
+  schedulePeers(channel);
+  return workReply(response, 200, connection);
+}
+
+function parseAudioRange(header, size) {
+  const range = /^bytes=(\d*)-(\d*)$/i.exec(header?.trim() ?? '');
+  if (!range || (!range[1] && !range[2])) return undefined;
+  const [, from, to] = range;
+  const start = from ? Number(from) : Math.max(0, size - Number(to));
+  const end = from && to ? Math.min(Number(to), size - 1) : size - 1;
+  if (start >= size || start > end) return null;
+  return { start, end };
+}
+
 async function serveFile(request, response, pathname) {
   let relativePath;
   try {
@@ -348,17 +493,35 @@ async function serveFile(request, response, pathname) {
     response.writeHead(404).end('Not found');
     return;
   }
-  response.writeHead(200, {
+  const headers = {
     'Content-Type': mediaTypes[extname(file).toLowerCase()] ?? 'application/octet-stream',
     'Content-Length': metadata.size,
     'Cache-Control': 'no-cache',
     'X-Content-Type-Options': 'nosniff',
-  });
+  };
+  let range;
+  if (headers['Content-Type'].startsWith('audio/')) {
+    headers['Accept-Ranges'] = 'bytes';
+    if (request.method === 'GET' && !request.headers['if-range']) {
+      range = parseAudioRange(request.headers.range, metadata.size);
+    }
+    if (range === null) {
+      headers['Content-Range'] = `bytes */${metadata.size}`;
+      headers['Content-Length'] = 0;
+      response.writeHead(416, headers).end();
+      return;
+    }
+    if (range) {
+      headers['Content-Range'] = `bytes ${range.start}-${range.end}/${metadata.size}`;
+      headers['Content-Length'] = range.end - range.start + 1;
+    }
+  }
+  response.writeHead(range ? 206 : 200, headers);
   if (request.method === 'HEAD') {
     response.end();
     return;
   }
-  const stream = createReadStream(file);
+  const stream = createReadStream(file, range);
   stream.on('error', () => response.destroy());
   response.on('close', () => stream.destroy());
   stream.pipe(response);
@@ -373,11 +536,12 @@ const server = createServer(async (request, response) => {
       await updatePresence(request, response);
     } else if (pathname === '/api/cafe' && request.method === 'POST') {
       await updateCafe(request, response);
+    } else if (pathname === '/api/work' && request.method === 'POST') {
+      await updateWork(request, response);
+    } else if (pathname === '/api/prayer' && request.method === 'GET') {
+      sendJSON(response, 200, prayerWindow());
     } else if (pathname === '/api/occupancy' && request.method === 'GET') {
-      response.writeHead(200, {
-        'Content-Type': 'application/json; charset=utf-8',
-        'Cache-Control': 'no-store',
-      }).end(JSON.stringify(occupancy()));
+      sendJSON(response, 200, occupancy());
     } else if (request.method === 'GET' || request.method === 'HEAD') {
       await serveFile(request, response, pathname);
     } else {

@@ -10,6 +10,7 @@ const messages = {
   unauthorized: '산사 연결이 되면 다시 시도해 주세요.',
   offline: '산사 연결이 되면 다시 시도해 주세요.',
   'stock-full': '카운터에 나눔 커피가 가득해요.',
+  'holding-tile': '손에 든 기와를 먼저 내려놓으세요.',
 };
 
 function wrapText(context, text, width) {

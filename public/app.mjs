@@ -3,6 +3,8 @@ import { connectPresence } from './presence.mjs';
 import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './hall-layout.mjs';
 import { createPracticeVisual } from './practice.mjs';
 import { createCafePanel } from './cafe-panel.mjs';
+import { prayerWindow } from './prayer-schedule.mjs';
+import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 
 const icons = {
   exit: '<path d="M13 4h7v16h-7M15 12H4m0 0 4-4m-4 4 4 4"/>',
@@ -30,6 +32,12 @@ const audio = createAudio();
 const steps = ['첫 번째', '두 번째', '세 번째', '네 번째', '다섯 번째'];
 const regions = ['apac', 'na', 'eu'];
 const BOW_DURATION = 2600;
+const MOKTAK_CYCLE = 12000;
+const MOKTAK_HITS = [
+  [0, .95], [1200, .95], [2400, .94], [3600, .92], [4700, .91], [5650, .90], [6450, .84], [7100, .75],
+  [7620, .65], [8020, .54], [8320, .43], [8540, .32], [8700, .23], [8820, .16], [8920, .11], [9010, .07],
+];
+const prayerTimeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul', hourCycle: 'h23' });
 const points = [
   { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25 },
   { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0 },
@@ -78,10 +86,12 @@ let last = 0;
 let lastWorldFrame = 0;
 let target;
 let targetPlace;
+let targetArrival;
 let stalled = 0;
 let practiceMode;
 let practiceVisual;
 let moktakTimer;
+let moktakAuto = false;
 let preparingWorld;
 let sound = false;
 let personalChant = false;
@@ -91,8 +101,14 @@ let greetUntil = 0;
 let sipUntil = 0;
 let sipSeated = false;
 let cafeState;
+let workState;
+let workPending;
 let near;
-let prayerActive = false;
+let prayerState;
+let prayerSilenced = false;
+let prayerClock;
+let lastPrayerSync = -Infinity;
+let syncingPrayer = false;
 let toastTimer;
 let lastPrayCheck = 0;
 let hintTimer;
@@ -140,7 +156,9 @@ function join() {
   peerList = [];
   revealedNames.clear();
   rejectedSeats.clear();
+  workPending = undefined;
   updateCafe(undefined);
+  updateWork(undefined);
   occupancy = [];
   connected = 'connecting';
   const url = new URL(location.href);
@@ -159,6 +177,7 @@ function join() {
     },
     onOccupancy(next) { occupancy = next; refreshRooms(); },
     onCafe: updateCafe,
+    onWork: updateWork,
     onSeatRejected(seat) {
       if (player.seat !== seat) return;
       rejectedSeats.set(seat, performance.now() + 1800);
@@ -190,6 +209,71 @@ function requestCoffee(action, kind) {
   return presence?.coffee(action, kind) ?? Promise.resolve({ error: 'offline' });
 }
 
+function updateWork(next) {
+  workState = next;
+  player.workwear = Boolean(next?.wearing);
+  player.tileHeld = Boolean(next?.holding);
+  world?.setWorkState?.(next);
+  const progress = byId('construction-status');
+  progress.hidden = !next?.holding;
+  if (next?.holding) progress.textContent = `기와 한 장 · 이 서버 ${next.completed.toLocaleString('ko-KR')} / ${next.goal.toLocaleString('ko-KR')}장`;
+}
+
+function workStations() {
+  return [
+    { ...WORK_HAT, id: 'work-gear', action: workState?.wearing ? 'return' : 'gear', label: workState?.wearing ? '안전모 반납' : '안전모 쓰기', radius: 1.12 },
+    { ...WORK_PICKUP, id: 'work-pickup', action: 'pickup', label: '기와 한 장 들기', radius: 1.12 },
+    { ...WORK_DROP, id: 'work-deliver', action: 'deliver', label: '기와 내려놓기', radius: .9 },
+  ];
+}
+
+async function performWork(action) {
+  if (!presence || workPending) return;
+  const connection = presence;
+  workPending = connection;
+  try {
+    const result = await connection.work(action);
+    if (connection !== presence) return;
+    if (result.error) {
+      const messages = {
+        'needs-gear': '안전모 선반에서 안전모를 먼저 써 주세요.', busy: '다른 방문자가 기와를 옮기고 있어요.',
+        'has-tile': '손에 든 기와를 공사장에 먼저 내려놓아 주세요.', empty: '청연당 뒤에서 기와 한 장을 들어 주세요.',
+        'holding-coffee': '손에 든 커피를 먼저 마셔 주세요.', 'too-far': '공사 자재나 내려놓는 곳에 더 가까이 가 주세요.',
+        complete: '모든 서버에서 기와를 다 옮겼어요.', paused: '기와 옮기기를 잠시 쉬고 있어요.',
+        waiting: '기와를 받을 서버를 기다리고 있어요.', offline: '산사에 연결된 뒤 다시 시도해 주세요.',
+      };
+      status(messages[result.error] ?? '공사 현장을 다시 확인해 주세요.');
+      return;
+    }
+    if (result.sentTo) {
+      const { instance, completed, goal } = result.sentTo;
+      status(`산사 ${instance + 1}번 서버에 기와를 옮겼어요 · ${completed.toLocaleString('ko-KR')} / ${goal.toLocaleString('ko-KR')}장`);
+      return;
+    }
+    const messages = {
+      gear: '안전모를 썼어요. 옆 기와 더미에서 한 장을 들어 보세요.',
+      pickup: '기와를 들었어요. 공사장 입구에서 내려놓을 수 있어요.',
+      deliver: `기와를 놓았어요 · ${result.work.completed.toLocaleString('ko-KR')} / ${result.work.goal.toLocaleString('ko-KR')}장`,
+      return: '안전모를 반납했어요.',
+    };
+    status(messages[action]);
+  } finally { if (workPending === connection) workPending = undefined; }
+}
+
+function useWorkStation(station) {
+  if (!workState || workPending) return;
+  stopBowing();
+  greetUntil = 0;
+  const act = () => {
+    player.angle = station.angle;
+    performWork(station.action);
+  };
+  if (Math.hypot(player.x - station.x, player.z - station.z) <= station.radius) {
+    stopTravel();
+    act();
+  } else routeTo(station, true, act);
+}
+
 function drinkCoffee() {
   if (!cafeState?.held || sipUntil) return;
   const connection = presence;
@@ -210,6 +294,7 @@ function drinkCoffee() {
 
 function changeSound(enabled) {
   sound = enabled;
+  if (!sound && moktakAuto) setMoktakAuto(false);
   audio.setEnabled(sound && (!document.hidden || settings.background));
   for (const button of document.querySelectorAll('.sound')) {
     setIcon(button, sound ? 'sound' : 'mute');
@@ -218,38 +303,102 @@ function changeSound(enabled) {
   }
   const input = byId('sound-master');
   if (input) input.checked = sound;
+  refreshChantControls();
 }
 
 function updateMixer() {
   audio.setVolumes({ ambient: settings.ambientOn ? settings.ambient / 100 : 0, chant: settings.chant / 100, effects: settings.effectsOn ? settings.effects / 100 : 0 });
+  if ((!settings.effectsOn || settings.effects === 0) && moktakAuto) setMoktakAuto(false);
+}
+
+function refreshChantControls() {
+  const active = Boolean(prayerState?.active);
+  const listeningTogether = active && sound && !prayerSilenced;
+  const shortcut = byId('chant');
+  const label = active ? (listeningTogether ? '함께 예불 중' : '함께 듣기') : (personalChant ? '염불 멈추기' : '염불 듣기');
+  if (shortcut.textContent !== label) shortcut.textContent = label;
+  shortcut.setAttribute('aria-pressed', listeningTogether || (!active && personalChant));
+  const input = byId('chant-toggle');
+  if (input) {
+    input.checked = personalChant;
+    input.disabled = active;
+  }
+  const together = byId('chant-together');
+  if (together) {
+    together.hidden = !active;
+    together.setAttribute('aria-pressed', listeningTogether);
+    together.textContent = listeningTogether ? '소리 끄기' : '함께 듣기';
+  }
+  const schedule = byId('prayer-info');
+  if (schedule && prayerState) {
+    const text = active ? `${prayerState.name} 중 · ${prayerTimeFormat.format(prayerState.startsAt)} 시작` : `다음 ${prayerState.nextName} ${prayerTimeFormat.format(prayerState.nextStartsAt)}`;
+    if (schedule.textContent !== text) schedule.textContent = text;
+  }
+}
+
+function prayerNow() {
+  if (!prayerClock) return Date.now();
+  return prayerClock.serverAt + (performance.now() - prayerClock.localAt);
 }
 
 function updateChant() {
-  audio.setChant(prayerActive || personalChant);
-  byId('chant').setAttribute('aria-pressed', prayerActive || personalChant);
-  byId('chant').textContent = prayerActive ? '함께 예불 중' : personalChant ? '염불 멈추기' : '염불 듣기';
-  const input = byId('chant-toggle');
-  if (input) input.checked = personalChant;
+  if (prayerState?.active) {
+    const elapsedSeconds = Math.max(0, (prayerNow() - prayerState.startsAt) / 1000);
+    audio.setChant(!prayerSilenced, { elapsedSeconds });
+  } else audio.setChant(personalChant);
+  refreshChantControls();
 }
 
 function toggleChant(enabled = !personalChant) {
-  if (prayerActive) return;
+  if (prayerState?.active) {
+    prayerSilenced = sound && !prayerSilenced;
+    updateChant();
+    if (!sound) changeSound(true);
+    return;
+  }
   personalChant = enabled;
-  if (enabled) changeSound(true);
   updateChant();
+  if (enabled) changeSound(true);
 }
 
-function nextPrayer() {
-  const [hour, minute] = new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul', hour: '2-digit', minute: '2-digit' }).split(':').map(Number);
-  const time = hour * 60 + minute;
-  const active = (time >= 300 && time < 307) || (time >= 1080 && time < 1087);
-  if (active !== prayerActive) {
-    prayerActive = active;
-    if (active) personalChant = false;
-    updateChant();
-    if (active) status('함께 예불이 시작됐어요.');
+function trackPrayer() {
+  const next = prayerWindow(prayerNow());
+  const switched = !prayerState || prayerState.startsAt !== next.startsAt;
+  prayerState = next;
+  if (switched) {
+    prayerSilenced = false;
+    if (next.active) {
+      personalChant = false;
+      status(`${next.name}이 시작됐어요.`);
+    }
   }
-  return time < 300 || time >= 1080 ? '새벽 예불 05:00' : '저녁 예불 18:00';
+  if (switched || next.active) updateChant();
+  else refreshChantControls();
+}
+
+async function syncPrayerClock() {
+  if (syncingPrayer) return;
+  syncingPrayer = true;
+  lastPrayerSync = performance.now();
+  const sentAt = lastPrayerSync;
+  try {
+    const response = await fetch('/api/prayer', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!response.ok) return;
+    const { now } = await response.json();
+    const receivedAt = performance.now();
+    if (!Number.isFinite(now)) return;
+    prayerClock = { serverAt: now + (receivedAt - sentAt) / 2, localAt: receivedAt };
+    if (frame) trackPrayer();
+  } catch { /* Continue with the last synchronized clock when offline. */ }
+  finally { syncingPrayer = false; }
+}
+
+function stopChant() {
+  personalChant = false;
+  prayerState = undefined;
+  prayerSilenced = false;
+  audio.setChant(false);
+  refreshChantControls();
 }
 
 function showPanel(title, html) {
@@ -325,7 +474,7 @@ function showSettings() {
     { key: 'chant', title: '염불', label: '듣고 싶을 때 나에게만 들려요.' },
     { key: 'effects', title: '효과음', label: '내 종소리와 염주·목탁 소리' },
   ];
-  const prayerTime = nextPrayer();
+  trackPrayer();
   const channelControls = channels.map(({ key, title, label }) => {
     const chant = key === 'chant';
     const checked = chant ? personalChant : settings[`${key}On`];
@@ -333,7 +482,7 @@ function showSettings() {
       <h3>${title}</h3><p>${label}</p>
       <label><input type="checkbox" data-toggle="${chant ? 'chant' : `${key}On`}" ${chant ? 'id="chant-toggle"' : ''} ${checked ? 'checked' : ''}>${chant ? '개인 염불 듣기' : `${title} 켜기`}</label>
       <label>${title} 크기 <input aria-label="${title} 크기" type="range" data-volume="${key}" min="0" max="100" value="${settings[key]}"> <output>${settings[key]}%</output></label>
-      ${chant ? `<p>다음 ${prayerTime}<br>매일 05:00 · 18:00, 한국 시간</p>` : ''}
+      ${chant ? '<button id="chant-together" class="panel-action" type="button" aria-pressed="false" hidden>함께 듣기</button><p><span id="prayer-info"></span><br>매일 05:00 · 18:00, 한국 시간<br>예불이 시작되면 개인 듣기는 끝나고 함께 들어요.</p>' : ''}
     </section>`;
   }).join('');
   showPanel('설정', `
@@ -348,6 +497,8 @@ function showSettings() {
     <p>공개 산사 체험을 바탕으로 제작한 재현 프로젝트입니다. <a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사</a></p>
   `);
   byId('capture').addEventListener('click', () => { panel.close(); capture(); });
+  byId('chant-together').onclick = () => toggleChant();
+  refreshChantControls();
   byId('sound-master').addEventListener('change', (event) => changeSound(event.target.checked));
   panelContent.querySelectorAll('[data-volume], [data-toggle]').forEach((input) => input.addEventListener('input', () => {
     if (input.dataset.toggle === 'chant') { toggleChant(input.checked); return; }
@@ -363,6 +514,7 @@ function showSettings() {
 function stopTravel() {
   target = undefined;
   targetPlace = undefined;
+  targetArrival = undefined;
   stalled = 0;
   byId('stop-travel').hidden = true;
 }
@@ -388,12 +540,13 @@ function stopBowing() {
   byId('bow-text').textContent = '절하기';
 }
 
-function routeTo(destination, fromMap = false) {
+function routeTo(destination, fromMap = false, onArrival) {
   stopTravel();
   const [next, ...remaining] = world?.route?.(player, destination) ?? [destination];
   if (!next) return false;
   target = { ...next, path: remaining };
   targetPlace = fromMap ? destination : undefined;
+  targetArrival = onArrival;
   byId('stop-travel').hidden = !fromMap;
   byId('hint').classList.add('dim');
   return true;
@@ -407,6 +560,7 @@ function goTo(destination, fromMap = false) {
 
 function greet() {
   if (!entry.hidden || practiceMode) return;
+  if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (bowSession?.phase === 'active' || bowSession?.phase === 'finish') {
     bowSession.greetAfter = true;
     return;
@@ -422,6 +576,7 @@ function seatAvailable({ id }) {
 }
 
 function bow() {
+  if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (bowSession?.phase === 'active') {
     bowSession.phase = 'finish';
     byId('bow-text').textContent = '멈추는 중';
@@ -512,13 +667,13 @@ function renderInstrument() {
   byId('round').textContent = `${steps[round] ?? `${round + 1}번째`} 바퀴`;
 }
 
-function strike(direction = 1) {
+function strike(direction = 1, strength = .95) {
   if (practiceMode === 'beads') {
     totalBeads += 1;
     audio.play(totalBeads % 108 === 0 ? 'bell' : 'bead');
     if (totalBeads % 108 === 0) status('염주 한 바퀴를 돌았어요.');
   } else if (practiceMode === 'moktak') {
-    audio.play('moktak');
+    audio.play('moktak', { strength });
   }
   practiceVisual?.advance(direction);
   const art = instrument.querySelector('.bead-loop, .moktak-art');
@@ -529,16 +684,23 @@ function strike(direction = 1) {
   renderInstrument();
 }
 
+function nextMoktakHit(startedAt, index) {
+  if (!moktakAuto) return;
+  const [delay, strength] = MOKTAK_HITS[index];
+  if (performance.now() < startedAt + delay + 220) strike(1, strength);
+  const next = index + 1;
+  const start = next === MOKTAK_HITS.length ? startedAt + MOKTAK_CYCLE : startedAt;
+  const hit = next % MOKTAK_HITS.length;
+  moktakTimer = setTimeout(() => nextMoktakHit(start, hit), Math.max(0, start + MOKTAK_HITS[hit][0] - performance.now()));
+}
+
 function setMoktakAuto(enabled) {
-  clearInterval(moktakTimer);
-  moktakTimer = undefined;
-  if (enabled && practiceMode === 'moktak') {
-    changeSound(true);
-    strike();
-    moktakTimer = setInterval(strike, 920);
-  }
-  byId('practice-auto').setAttribute('aria-pressed', Boolean(moktakTimer));
-  byId('practice-auto').textContent = moktakTimer ? 'Ⅱ  자동재생 멈추기' : '▷  자동재생';
+  clearTimeout(moktakTimer);
+  moktakAuto = enabled && practiceMode === 'moktak' && sound && settings.effectsOn && settings.effects > 0 && !document.hidden;
+  if (moktakAuto) nextMoktakHit(performance.now(), 0);
+  else if (enabled) status('목탁 자동재생을 들으려면 소리와 효과음을 켜 주세요.');
+  byId('practice-auto').setAttribute('aria-pressed', moktakAuto);
+  byId('practice-auto').textContent = moktakAuto ? 'Ⅱ  일시정지' : '▷  자동재생';
 }
 
 function closePractice() {
@@ -559,6 +721,7 @@ function closePractice() {
 }
 
 function openPractice(mode) {
+  if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (practiceMode === mode) { closePractice(); return; }
   if (practiceMode) closePractice();
   stopBowing();
@@ -592,23 +755,30 @@ function nearbyPlace() {
   const coffeeBench = world.cafeBenches?.find((bench) => Math.hypot(player.x - bench.x, player.z - bench.z) < 1.2);
   const available = [coffeeCounter, point('bell'), point('pagoda'), point('hall'), point('pond')];
   const cushion = world?.nearestCushion?.(player.x, player.z);
-  const closest = available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
+  const station = workState && workStations()
+    .filter((point) => point.action !== 'deliver' || workState.holding)
+    .map((point) => ({ ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) }))
+    .filter((point) => point.distance < point.radius)
+    .sort((a, b) => a.distance - b.distance)[0];
+  const closest = station ?? available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
     ?? (coffeeBench ? { ...coffeeBench, id: 'cafe-bench' } : undefined)
     ?? (cushion?.distance < .85 ? point('hall') : undefined);
   near = closest;
   interact.hidden = !near || Boolean(bowSession);
   if (near) {
     const seated = player.action === 'sit' || player.action === 'sip-sit';
-    const label = seated && ['hall', 'pond', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
+    const label = near.label ?? (seated && ['hall', 'pond', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
       bell: '범종 울리기', pagoda: '탑돌이', hall: '방석에 앉기', pond: '잠깐 앉기', cafe: '커피 내리기', 'cafe-bench': '앉아 쉬기',
-    }[near.id];
+    }[near.id]);
     if (interact.textContent !== label) interact.textContent = label;
   }
 }
 
 function interact() {
   if (!near) return;
-  if (near.id === 'cafe') {
+  if (near.action) useWorkStation(near);
+  else if (workState?.holding) status('들고 있는 기와를 먼저 내려놓으세요.');
+  else if (near.id === 'cafe') {
     stopTravel();
     if (Number.isFinite(near.angle)) player.angle = near.angle;
     cafe.open();
@@ -683,7 +853,8 @@ function animate(now) {
   const dt = Math.min(.05, (now - (last || now)) / 1000);
   last = now;
   for (const [id, expiry] of revealedNames) if (expiry <= now) revealedNames.delete(id);
-  if (now - lastPrayCheck > 15000) { nextPrayer(); lastPrayCheck = now; }
+  if (now - lastPrayCheck > 500) { trackPrayer(); lastPrayCheck = now; }
+  if (now - lastPrayerSync > 60000) syncPrayerClock();
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
   if (dx || dz) { stopTravel(); stopBowing(); }
@@ -694,8 +865,10 @@ function animate(now) {
       const path = target.path;
       if (path?.length) target = { ...path[0], path: path.slice(1) };
       else {
-        if (targetPlace?.id) status(targetPlace.name);
+        const arrival = targetArrival;
+        if (targetPlace?.name && !arrival) status(targetPlace.name);
         stopTravel();
+        arrival?.();
       }
       dx = 0;
       dz = 0;
@@ -749,7 +922,8 @@ function start() {
   resetPosition();
   audio.setAmbience('maru');
   updateMixer();
-  nextPrayer();
+  trackPrayer();
+  syncPrayerClock();
   join();
   entry.hidden = true;
   byId('hint').classList.remove('dim');
@@ -766,11 +940,12 @@ function leave() {
   stopBowing();
   stopTravel();
   changeSound(false);
-  toggleChant(false);
+  stopChant();
   presence?.close();
   presence = undefined;
   sipUntil = 0;
   updateCafe(undefined);
+  updateWork(undefined);
   cancelAnimationFrame(frame);
   frame = undefined;
   byId('entry-message').textContent = '산사에서 잠깐 쉬었다 왔어요.';
@@ -812,6 +987,11 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   const tracked = pointers.delete(event.pointerId);
   touchDistance = undefined;
   if (tracked && !dragging && type === 'pointerup') {
+    const work = world?.pickWork?.(event.clientX, event.clientY);
+    if (work && workState) {
+      const station = workStations().find(({ action, id }) => action === work || (work === 'gear' && id === 'work-gear'));
+      if (station) { useWorkStation(station); return; }
+    }
     const peer = world?.pickPeer?.(event.clientX, event.clientY);
     if (peer) {
       revealedNames.set(peer, performance.now() + 2600);
@@ -835,7 +1015,11 @@ instrument.addEventListener('pointermove', (event) => {
 });
 instrument.addEventListener('pointerup', () => { beadStart = undefined; });
 instrument.addEventListener('pointercancel', () => { beadStart = undefined; });
-instrument.addEventListener('click', (event) => { if (!beadMoved || event.detail === 0) strike(); beadMoved = false; });
+instrument.addEventListener('click', (event) => {
+  if (practiceMode === 'moktak' && moktakAuto) setMoktakAuto(false);
+  if (!beadMoved || event.detail === 0) strike();
+  beadMoved = false;
+});
 instrument.addEventListener('wheel', (event) => { if (practiceMode === 'beads') { event.preventDefault(); strike(Math.sign(event.deltaY) || 1); } }, { passive: false });
 
 document.addEventListener('keydown', (event) => {
@@ -860,7 +1044,14 @@ document.addEventListener('keydown', (event) => {
 });
 document.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
-document.addEventListener('visibilitychange', () => { audio.setEnabled(sound && (!document.hidden || settings.background)); });
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && moktakAuto) setMoktakAuto(false);
+  if (frame && !document.hidden) {
+    trackPrayer();
+    syncPrayerClock();
+  }
+  audio.setEnabled(sound && (!document.hidden || settings.background));
+});
 window.addEventListener('pagehide', () => presence?.close());
 window.addEventListener('pageshow', (event) => { if (event.persisted && frame) join(); });
 
@@ -877,7 +1068,7 @@ byId('bow').onclick = bow;
 byId('beads').onclick = () => openPractice('beads');
 byId('moktak').onclick = () => openPractice('moktak');
 byId('practice-close').onclick = closePractice;
-byId('practice-auto').onclick = () => setMoktakAuto(!moktakTimer);
+byId('practice-auto').onclick = () => setMoktakAuto(!moktakAuto);
 byId('panel-close').onclick = () => panel.close();
 panel.addEventListener('click', (event) => { if (event.target === panel) panel.close(); });
 byId('exit').onclick = leave;

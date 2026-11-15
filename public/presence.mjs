@@ -1,7 +1,7 @@
 const UPDATE_INTERVAL = 90;
 const resume = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe }) {
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork }) {
   const query = new URLSearchParams({ id, resume });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
@@ -62,6 +62,23 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     }
   }
 
+  async function command(path, data, update, stateKey = path) {
+    const session = token;
+    if (!session || closed) return { error: 'offline' };
+    try {
+      const response = await fetch(`/api/${path}`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+        signal: AbortSignal.timeout(8000),
+      });
+      const result = await response.json();
+      if (closed || token !== session) return { error: 'offline' };
+      if (result[stateKey]) update?.(result[stateKey]);
+      return result;
+    } catch { return { error: 'offline' }; }
+  }
+
   setStatus('connecting');
   stream.addEventListener('session', ({ data }) => {
     token = JSON.parse(data).token;
@@ -76,6 +93,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     onOccupancy?.(JSON.parse(data));
   });
   stream.addEventListener('cafe', ({ data }) => { onCafe?.(JSON.parse(data)); });
+  stream.addEventListener('work', ({ data }) => { onWork?.(JSON.parse(data)); });
   stream.addEventListener('capacity', ({ data }) => {
     stream.close();
     onOccupancy?.([{ room, region, instance, count: JSON.parse(data).limit }]);
@@ -87,6 +105,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     onPeers?.([]);
     onOccupancy?.([]);
     onCafe?.(undefined);
+    onWork?.(undefined);
     setStatus('offline');
   });
 
@@ -99,21 +118,8 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
       pending = true;
       scheduleUpdate();
     },
-    async coffee(action, kind) {
-      const session = token;
-      if (!session || closed) return { error: 'offline' };
-      try {
-        const response = await fetch('/api/cafe', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ action, kind }),
-        });
-        const result = await response.json();
-        if (closed || token !== session) return { error: 'offline' };
-        if (result.coffee) onCafe?.(result.coffee);
-        return result;
-      } catch { return { error: 'offline' }; }
-    },
+    coffee(action, kind) { return command('cafe', { action, kind }, onCafe, 'coffee'); },
+    work(action) { return command('work', { action }, onWork); },
     close() {
       if (closed) return;
       closed = true;

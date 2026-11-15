@@ -26,6 +26,7 @@ const EFFECT_ALIASES = {
 
 const CEILING = 0.88;
 const FLOOR = 0.0001;
+const CHANT_RESYNC_TOLERANCE = 0.65;
 const CHANT_FILE = new URL('./assets/temple-chant.mp3', import.meta.url);
 const MOKTAK_FILE = new URL('./assets/moktak.mp3', import.meta.url);
 const randomBetween = (minimum, maximum) => minimum + Math.random() * (maximum - minimum);
@@ -41,9 +42,11 @@ export function createAudio() {
   let moktakSample;
   let chantTrack;
   let chantPlayback = 0;
+  let enableAttempt = 0;
   let enabled = false;
   let disposed = false;
   let chant = false;
+  let chantStartedAt;
   let ambience = 'hall';
   let birdsTimeout;
   let chantTimeout;
@@ -256,15 +259,39 @@ export function createAudio() {
     chantTrack?.pause();
   }
 
+  function syncChantTrack(force = false) {
+    if (!enabled || !chant || chantStartedAt === undefined || !chantTrack) return;
+    const duration = chantTrack.duration;
+    if (!Number.isFinite(duration) || duration <= 0) return;
+
+    const elapsed = Math.max(0, (performance.now() - chantStartedAt) / 1000);
+    const phase = elapsed % duration;
+    const offset = Math.abs(chantTrack.currentTime - phase) % duration;
+    if (force || Math.min(offset, duration - offset) > CHANT_RESYNC_TOLERANCE) {
+      try {
+        chantTrack.currentTime = phase;
+      } catch {
+        // A media element can defer seeking until its metadata is ready.
+      }
+    }
+  }
+
+  function onChantMetadata() {
+    syncChantTrack(true);
+  }
+
   function playChant() {
     if (!enabled || !chant || context?.state !== 'running') return;
     const playback = ++chantPlayback;
     try {
       if (!chantTrack) {
-        chantTrack = new Audio(CHANT_FILE.href);
-        chantTrack.loop = true;
-        context.createMediaElementSource(chantTrack).connect(buses.chant);
+        const track = new Audio(CHANT_FILE.href);
+        track.loop = true;
+        context.createMediaElementSource(track).connect(buses.chant);
+        track.addEventListener('loadedmetadata', onChantMetadata);
+        chantTrack = track;
       }
+      syncChantTrack(true);
       chantTrack.play().catch(() => {
         if (playback === chantPlayback) scheduleChantTone();
       });
@@ -280,20 +307,24 @@ export function createAudio() {
       }
       dust(out, time, 850, 0.13, 0.18);
     },
-    moktak(out, time) {
+    moktak(out, time, strength) {
       if (moktakSample) {
         const source = context.createBufferSource();
+        const hit = gain(strength);
         source.buffer = moktakSample;
-        source.connect(out);
-        source.onended = () => source.disconnect();
+        source.connect(hit).connect(out);
+        source.onended = () => {
+          source.disconnect();
+          hit.disconnect();
+        };
         source.start(time);
         return;
       }
       const pitch = randomBetween(0.97, 1.03);
       for (const [frequency, peak, length] of [[433, 0.25, 0.20], [757, 0.11, 0.13], [1114, 0.063, 0.11], [1751, 0.029, 0.072]]) {
-        note(out, { time, frequency: frequency * pitch, endFrequency: frequency * pitch * 0.985, peak, length, attack: 0.0025 });
+        note(out, { time, frequency: frequency * pitch, endFrequency: frequency * pitch * 0.985, peak: peak * strength, length, attack: 0.0025 });
       }
-      dust(out, time, 1500, 0.26, 0.08);
+      dust(out, time, 1500, 0.26 * strength, 0.08);
     },
     bead(out, time) {
       note(out, { time, frequency: randomBetween(1050, 1470), peak: 0.08, length: 0.045, attack: 0.0025 });
@@ -315,6 +346,7 @@ export function createAudio() {
 
   async function setEnabled(value) {
     if (disposed) return false;
+    const attempt = ++enableAttempt;
     enabled = Boolean(value);
     clearTimeout(suspendTimeout);
     clearTimeout(birdsTimeout);
@@ -336,14 +368,14 @@ export function createAudio() {
         return false;
       }
       await context.resume();
-      if (enabled && !disposed) {
+      if (attempt === enableAttempt && enabled && !disposed) {
         smooth(master.gain, CEILING, 0.065);
         scheduleBirds(true);
         playChant();
         return true;
       }
     } catch {
-      enabled = false;
+      if (attempt === enableAttempt) enabled = false;
     }
     return false;
   }
@@ -367,18 +399,29 @@ export function createAudio() {
         scheduleBirds();
       }
     },
-    setChant(value) {
-      if (disposed || chant === Boolean(value)) return;
-      chant = Boolean(value);
+    setChant(value, options) {
+      if (disposed) return;
+      const elapsedSeconds = options?.elapsedSeconds;
+      const next = Boolean(value);
+      const enteringGroup = chantStartedAt === undefined;
+      chantStartedAt = next && Number.isFinite(elapsedSeconds)
+        ? performance.now() - Math.max(0, elapsedSeconds) * 1000
+        : undefined;
+      if (chant === next) {
+        syncChantTrack(enteringGroup);
+        return;
+      }
+      chant = next;
       if (buses) smooth(buses.chant.gain, chant ? volumes.chant : 0, 0.09);
       if (chant) playChant();
       else stopChant();
     },
-    play(key) {
+    play(key, options) {
       if (!enabled || context?.state !== 'running') return;
       const canonicalKey = Object.hasOwn(effects, key) ? key : EFFECT_ALIASES[key];
-      if (Object.hasOwn(effects, canonicalKey)) {
-        effects[canonicalKey](buses.effects, context.currentTime + 0.012);
+      const strength = Number.isFinite(options?.strength) ? normalizeVolume(options.strength) : 1;
+      if (strength && Object.hasOwn(effects, canonicalKey)) {
+        effects[canonicalKey](buses.effects, context.currentTime + 0.012, strength);
       }
     },
     dispose() {
@@ -387,6 +430,11 @@ export function createAudio() {
       enabled = false;
       clearTimeout(birdsTimeout);
       stopChant();
+      if (chantTrack) {
+        chantTrack.removeEventListener('loadedmetadata', onChantMetadata);
+        chantTrack.removeAttribute('src');
+        chantTrack.load();
+      }
       clearTimeout(suspendTimeout);
       if (context) context.close().catch(() => {});
     },
