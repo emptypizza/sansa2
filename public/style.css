@@ -43,20 +43,26 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 .actions button { min-height: 51px; display: flex; flex-direction: column; gap: 5px; align-items: center; justify-content: center; border-radius: 32px; font-size: 11px; }
 .actions button svg { width: 20px; height: 20px; }
 #practice { position: fixed; inset: 0; z-index: 3; }
-.practice-shade { position: absolute; inset: 0; backdrop-filter: blur(6px); background: #1a1a1263; }
+.practice-shade { position: absolute; inset: 0; backdrop-filter: blur(6px); background: #1a1a1231; }
 .practice-body { position: absolute; inset: 8% 0 calc(var(--bottom) + 135px); display: grid; place-items: center; }
 .practice-object { position: relative; height: min(55vh, 440px); width: min(77vw, 440px); background: transparent !important; touch-action: none; border-radius: 40px; }
+.practice-object:focus-visible { outline: none; filter: drop-shadow(0 0 3px #ffe5a63d); }
+#practice[data-mode=beads] .practice-object { height: min(73vh, 520px); }
+#practice[data-mode=moktak] .practice-body { inset: auto 0 calc(var(--bottom) + 116px); height: min(52vh, 396px); align-items: end; }
+#practice[data-mode=moktak] .practice-object { height: min(52vh, 396px); transform: translate(7px, min(10.3vh, 74px)) scale(.93); }
 .practice-count { position: absolute; bottom: 0; left: max(6vw, calc(50% - 205px)); text-shadow: 0 2px 10px #0009; pointer-events: none; }
 .practice-count strong { font-size: 34px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .practice-count span { font-size: 12px; }
 .practice-count small { font-size: 11px; display: block; margin-top: 7px; }
 .practice-count small:last-child { margin-top: 14px; }
 .practice-tools { position: absolute; display: flex; align-items: center; left: 50%; transform: translateX(-50%); bottom: calc(var(--bottom) + 77px); border-radius: 40px; }
-.practice-tools button:first-child { min-width: 105px; }
-.bead-loop { position: absolute; inset: 10% 12%; transition: transform .16s ease-out; }
-.bead-loop i { position: absolute; width: 16%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: repeating-linear-gradient(106deg, transparent 0 4px, #4825142b 5px 7px), radial-gradient(circle at 32% 22%, #dfb079, #976342 42%, #58301f 75%, #371e14 100%); box-shadow: inset 2px 1px 5px #ffe0a73b, 0 6px 16px #230f0a84; }
+.practice-tools #practice-auto, #practice[data-mode=beads] #practice-close { min-width: 105px; }
+.bead-loop { position: absolute; inset: 0 35%; }
+.bead-loop.hit { animation: bead-tick .16s ease-out; }
+@keyframes bead-tick { 50% { transform: translateY(4px); } }
+.bead-loop i { position: absolute; width: 28%; aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; background: repeating-linear-gradient(106deg, transparent 0 4px, #4825142b 5px 7px), radial-gradient(circle at 32% 22%, #ffe0a5, #ca8e58 42%, #8b5636 75%, #58331e 100%); box-shadow: inset 2px 1px 5px #ffe0a73b, 0 6px 16px #230f0a84; }
 .bead-loop i:last-child { width: 21%; background: radial-gradient(circle at 30% 22%, #c89358, #6e3b23 53%, #361911 95%); }
-.moktak-art { position: absolute; width: 50%; height: 43%; inset: 29% 25%; border-radius: 49% 50% 48% 53%; background: repeating-linear-gradient(165deg, transparent 0 6px, #4b251b26 7px 9px), radial-gradient(ellipse at 41% 25%, #d4844d, #8b482a 52%, #452319 90%); box-shadow: inset 5px 4px 15px #f3be7c65, 0 21px 40px #110c088c; }
+.moktak-art { position: absolute; width: 38%; height: 31%; inset: auto 31% 8%; border-radius: 49% 50% 48% 53%; background: repeating-linear-gradient(165deg, transparent 0 6px, #4b251b26 7px 9px), radial-gradient(ellipse at 41% 25%, #d4844d, #8b482a 52%, #452319 90%); box-shadow: inset 5px 4px 15px #f3be7c65, 0 21px 40px #110c088c; }
 .moktak-art::before { content: ''; position: absolute; width: 33%; height: 35%; top: -21%; left: 10%; border-radius: 50%; border: 12px solid #7c4227; z-index: -1; }
 .moktak-art::after { content: ''; position: absolute; top: 54%; left: 16%; width: 68%; height: 12%; border-radius: 50%; background: #381f17; box-shadow: 0 2px 2px #de986a88; }
 .moktak-art.hit { animation: tap .22s ease-out; }
@@ -98,6 +104,10 @@ select { background: #3f4536; border: 1px solid #f7f4d63b; border-radius: 10px; 
 .room-grid button, .panel-action { padding: 11px 9px; background: #fff1; border: 1px solid #f7f4d628; border-radius: 12px; }
 .room-grid button.current { background: #ded8a946; }
 .room-grid small { display: block; margin-top: 3px; color: #e6dfcb; }
+.room-grid button:disabled { opacity: .58; cursor: default; }
+.visitors { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(100px, 1fr)); gap: 6px; }
+.visitors li { padding: 8px 10px; border-radius: 12px; background: #f7f4d610; }
+.beads-only .hud, .beads-only .action-area, .beads-only .hint { visibility: hidden; }
 .entry { z-index: 10; position: fixed; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; padding: 24px; color: #4d5144; background: #eeece3; gap: 14px; }
 .entry h1 { margin: 0; font-weight: 500; font-size: 27px; letter-spacing: .19em; padding-left: .19em; }
 .entry p { margin: 0; font-size: 12px; color: #737a67; }

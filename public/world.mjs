@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { CUSHION_COLUMNS, CUSHION_ROWS, CUSHIONS } from './hall-layout.mjs';
 
 const TAU = Math.PI * 2;
+const BOW_SECONDS = 2.6;
+const TORSO_PIVOT = 0.43;
 const RED = 0x873d30;
 const GREEN = 0x386254;
 const GOLD = 0xd99c43;
@@ -492,8 +495,7 @@ function cushionGeometry() {
   return geometry;
 }
 
-const CUSHION_COLUMNS = [-8.36, -6.78, -5.2, -3.62, -2.04, 2.04, 3.62, 5.2, 6.78, 8.36];
-const CUSHION_ROWS = [-5.55, -3.89, -2.23, -0.57, 1.09];
+const HALL_ENTRANCE = { x: 0, z: 4.98 };
 const PAGODA = { x: -10.6, z: 13.05, radius: 2.86 };
 const EXTERIOR_BOUNDS = { minX: -24, maxX: 24, minZ: -23, maxZ: 36 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
@@ -656,12 +658,10 @@ function createCushions(temple) {
   const cushions = [];
   const seams = [];
   const colors = [0xaa7548, 0xbc915a, 0xa56c43, 0xb4854c, 0xb89059, 0x9c653e];
-  for (const z of CUSHION_ROWS) {
-    for (const x of CUSHION_COLUMNS) {
-      const tilt = (random() - 0.5) * 0.025;
-      cushions.push([x, 0.535, z, 1.28, 0.19, 0.99, tilt, 0, colors[Math.floor(random() * colors.length)]]);
-      seams.push([x, 0.495, z, 1.29, 0.035, 1.0, tilt]);
-    }
+  for (const { x, z } of CUSHIONS) {
+    const tilt = (random() - 0.5) * 0.025;
+    cushions.push([x, 0.535, z, 1.28, 0.19, 0.99, tilt, 0, colors[Math.floor(random() * colors.length)]]);
+    seams.push([x, 0.495, z, 1.29, 0.035, 1.0, tilt]);
   }
   batch(temple, cushionGeometry(), material(0xffffff), cushions, true);
   batch(temple, cushionGeometry(), material(0x795536), seams);
@@ -743,11 +743,12 @@ function createAltar(temple, mats) {
   halo.material = material(0xe2ac53, { metalness: 0.38, roughness: 0.56, emissive: 0x654516, emissiveIntensity: 0.2 });
   mesh(statue, new THREE.TorusGeometry(1.42, 0.025, 6, 80), gold, 0, 2.94, -0.42, 1, 1.19, 1);
 
-  for (const x of [-3.04, -2.47, 2.47, 3.04]) {
+  const companions = [-1, 1].map(side => altarCompanion(plinth, side, gold, bright, dark));
+  for (const x of [-3.14, -1.95, 1.95, 3.14]) {
     const height = Math.abs(x) > 3 ? 0.61 : 0.48;
-    cylinder(plinth, gold, x, 0.78, 0.85, 0.10, 0.08);
-    cylinder(plinth, mats.ivory, x, 0.79 + height / 2, 0.85, 0.038, height);
-    sphere(plinth, material(0xffc06d, { emissive: 0xff9c39, emissiveIntensity: 0.7 }), x, 0.82 + height, 0.85, 0.039, 0.092, 0.033);
+    cylinder(plinth, gold, x, 0.78, 0.99, 0.10, 0.08);
+    cylinder(plinth, mats.ivory, x, 0.79 + height / 2, 0.99, 0.038, height);
+    sphere(plinth, material(0xffc06d, { emissive: 0xff9c39, emissiveIntensity: 0.7 }), x, 0.82 + height, 0.99, 0.039, 0.092, 0.033);
   }
   for (const side of [-1, 1]) {
     const group = new THREE.Group();
@@ -768,7 +769,41 @@ function createAltar(temple, mats) {
       sphere(group, mats.gold, x, y + 0.035, z, 0.061, 0.052, 0.061);
     }
   }
-  return { plinth, statue };
+  return { plinth, statue, companions };
+}
+
+function altarCompanion(plinth, side, gold, bright, dark) {
+  const base = new THREE.Group();
+  base.position.set(side * 2.45, 0.75, -0.21);
+  base.rotation.y = -side * 0.15;
+  plinth.add(base);
+  cylinder(base, dark, 0, 0.105, 0, 0.62, 0.21, 0.53);
+  cylinder(base, gold, 0, 0.225, 0, 0.54, 0.09, 0.46);
+  const petals = [];
+  for (let i = 0; i < 12; i++) {
+    const angle = i * TAU / 12;
+    petals.push([Math.cos(angle) * 0.50, 0.205, Math.sin(angle) * 0.42, 0.13, 0.115, 0.065, -angle]);
+  }
+  batch(base, roundGeometry, bright, petals);
+
+  const figure = new THREE.Group();
+  figure.position.y = 0.27;
+  base.add(figure);
+  const fallback = new THREE.Group();
+  figure.add(fallback);
+  mesh(fallback, new THREE.CylinderGeometry(0.286, 0.43, 1.17, 20), gold, 0, 0.66, 0, 1, 1, 0.68);
+  sphere(fallback, gold, 0, 1.32, 0.01, 0.31, 0.47, 0.19);
+  sphere(fallback, bright, 0, 1.79, 0.03, 0.198, 0.238, 0.193);
+  for (const sign of [-1, 1]) {
+    sphere(fallback, gold, sign * 0.16, 1.77, 0.016, 0.041, 0.111, 0.055);
+    const arms = sign === side ? [[sign * 0.24, 1.51, -0.01], [sign * 0.33, 1.18, 0.02], [sign * 0.14, 1.02, 0.21]] : [[sign * 0.23, 1.51, 0.01], [sign * 0.26, 1.26, 0.14], [sign * 0.25, 1.56, 0.24]];
+    tube(fallback, gold, arms, 0.081, 13);
+    sphere(fallback, bright, ...arms.at(-1), 0.057, 0.097, 0.069);
+  }
+  mesh(fallback, new THREE.CylinderGeometry(0.132, 0.195, 0.37, 8), dark, 0, 2.115, 0.018, 1, 1, 0.84);
+  sphere(fallback, bright, 0, 2.263, 0.03, 0.092, 0.105, 0.084);
+  tube(fallback, dark, [[-0.18, 1.56, 0.12], [0.04, 1.32, 0.20], [0.23, 1.18, 0.17], [-0.24, 0.83, 0.23], [-0.13, 0.36, 0.29]], 0.025, 16);
+  return { figure, fallback };
 }
 
 function createLanterns(temple, mats) {
@@ -1239,7 +1274,10 @@ function createGardens(parent, renderer, mats) {
 function avatar(scene, palette = 0xb6afa0) {
   const root = new THREE.Group();
   const body = new THREE.Group();
+  const torso = new THREE.Group();
   root.add(body);
+  body.add(torso);
+  torso.position.y = TORSO_PIVOT;
   body.scale.setScalar(1.34);
   scene.add(root);
 
@@ -1268,29 +1306,29 @@ function avatar(scene, palette = 0xb6afa0) {
     legs.push(leg);
 
     const arm = new THREE.Group();
-    arm.position.set(side * 0.242, 0.78, 0);
-    body.add(arm);
+    arm.position.set(side * 0.242, 0.78 - TORSO_PIVOT, 0);
+    torso.add(arm);
     sphere(arm, robe, side * 0.028, -0.145, 0.015, 0.118, 0.188, 0.122);
     sphere(arm, seam, side * 0.032, -0.245, 0.026, 0.09, 0.085, 0.101);
     sphere(arm, skin, side * 0.034, -0.289, 0.035, 0.070, 0.084, 0.072);
     arms.push(arm);
   }
-  const robeMesh = mesh(body, new THREE.CylinderGeometry(0.225, 0.31, 0.45, 20), robe, 0, 0.645, 0, 1, 1, 0.77);
+  const robeMesh = mesh(torso, new THREE.CylinderGeometry(0.225, 0.31, 0.45, 20), robe, 0, 0.645 - TORSO_PIVOT, 0, 1, 1, 0.77);
   robeMesh.castShadow = true;
-  sphere(body, robe, 0, 0.812, 0, 0.266, 0.123, 0.194);
-  cylinder(body, seam, 0, 0.561, 0, 0.274, 0.056, 0.218);
-  tube(body, whites, [[-0.153, 0.885, 0.08], [-0.086, 0.79, 0.173], [0.076, 0.67, 0.203], [0.127, 0.605, 0.20]], 0.023, 9);
-  tube(body, whites, [[0.145, 0.885, 0.09], [0.091, 0.799, 0.171], [-0.027, 0.745, 0.195]], 0.022, 8);
-  const backCloth = box(body, apron, 0.057, 0.598, -0.184, 0.289, 0.316, 0.044);
+  sphere(torso, robe, 0, 0.812 - TORSO_PIVOT, 0, 0.266, 0.123, 0.194);
+  cylinder(torso, seam, 0, 0.561 - TORSO_PIVOT, 0, 0.274, 0.056, 0.218);
+  tube(torso, whites, [[-0.153, 0.885, 0.08], [-0.086, 0.79, 0.173], [0.076, 0.67, 0.203], [0.127, 0.605, 0.20]], 0.023, 9).position.y = -TORSO_PIVOT;
+  tube(torso, whites, [[0.145, 0.885, 0.09], [0.091, 0.799, 0.171], [-0.027, 0.745, 0.195]], 0.022, 8).position.y = -TORSO_PIVOT;
+  const backCloth = box(torso, apron, 0.057, 0.598 - TORSO_PIVOT, -0.184, 0.289, 0.316, 0.044);
   backCloth.rotation.x = 0.11;
   backCloth.rotation.z = 0.045;
-  const fringe = box(body, apronEdge, 0.065, 0.451, -0.203, 0.288, 0.021, 0.048);
+  const fringe = box(torso, apronEdge, 0.065, 0.451 - TORSO_PIVOT, -0.203, 0.288, 0.021, 0.048);
   fringe.rotation.z = 0.045;
-  tube(body, apron, [[-0.151, 0.865, -0.10], [-0.09, 0.79, -0.184], [0.023, 0.68, -0.197], [0.139, 0.625, -0.19]], 0.039, 9);
+  tube(torso, apron, [[-0.151, 0.865, -0.10], [-0.09, 0.79, -0.184], [0.023, 0.68, -0.197], [0.139, 0.625, -0.19]], 0.039, 9).position.y = -TORSO_PIVOT;
 
   const head = new THREE.Group();
-  head.position.set(0, 1.137, 0.025);
-  body.add(head);
+  head.position.set(0, 1.137 - TORSO_PIVOT, 0.025);
+  torso.add(head);
   const face = sphere(head, skin, 0, 0, 0, 0.302, 0.319, 0.26);
   face.castShadow = true;
   for (const side of [-1, 1]) {
@@ -1304,7 +1342,20 @@ function avatar(scene, palette = 0xb6afa0) {
 
   const shadow = mesh(root, new THREE.CircleGeometry(0.44, 28), new THREE.MeshBasicMaterial({ color: 0x413e2a, opacity: 0.16, transparent: true, depthWrite: false }), 0, 0.009, 0, 1, 1, 0.87);
   shadow.rotation.x = -Math.PI / 2;
-  return { root, body, head, arms, legs, shadow, phase: 0, pose: 0, bow: 0 };
+  return { root, body, torso, head, arms, legs, shadow, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
+}
+
+function prepareAltarScan(scan, scale, mirrored = false) {
+  scan.scale.set(mirrored ? -scale : scale, scale, scale);
+  scan.traverse(node => {
+    if (!node.isMesh) return;
+    node.castShadow = true;
+    node.receiveShadow = true;
+    if (!mirrored || !node.geometry.attributes.tangent) return;
+    node.geometry = node.geometry.clone();
+    const tangent = node.geometry.attributes.tangent;
+    for (let i = 0; i < tangent.count; i++) tangent.setW(i, -tangent.getW(i));
+  });
 }
 
 function floorHeight(x, z) {
@@ -1319,14 +1370,14 @@ function normalAction(action) {
 }
 
 function stepAvatar(object, input, dt, time, immediate = false) {
-  const { root, body, head, arms, legs, shadow } = object;
+  const { root, body, torso, head, arms, legs, shadow } = object;
   const action = normalAction(input.action);
   const delta = Math.hypot(input.x - root.position.x, input.z - root.position.z);
   const speed = Math.min(1, delta / Math.max(dt, 0.009) / (immediate ? 2.1 : 3.5));
-  const walking = action === 'walk' || action === 'walking' || action === 'move' || speed > 0.065;
-  const seated = ['sit', 'seated', 'kneel', 'bow', 'prostrate', 'jeol', 'bowing', '108', 'sitting'].includes(action);
-  const praying = ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
   const bowing = ['bow', 'prostrate', 'jeol', 'bowing', '108', '절하기'].includes(action);
+  const walking = !bowing && (action === 'walk' || action === 'walking' || action === 'move' || speed > 0.065);
+  const seated = ['sit', 'seated', 'kneel', 'sitting'].includes(action);
+  const praying = bowing || ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
   const dancing = action === 'dance' || action === 'dancing' || action === '춤';
   const lerp = immediate ? 1 : 1 - Math.exp(-10 * dt);
   const angle = input.angle ?? 0;
@@ -1335,23 +1386,36 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   root.position.y = THREE.MathUtils.lerp(root.position.y, floorHeight(input.x, input.z), immediate ? 1 : lerp);
   root.rotation.y += Math.atan2(Math.sin(angle - root.rotation.y), Math.cos(angle - root.rotation.y)) * lerp;
   object.pose = THREE.MathUtils.lerp(object.pose, seated ? 1 : 0, 1 - Math.exp(-7 * dt));
-  object.bow = THREE.MathUtils.lerp(object.bow, bowing ? 1 : 0, 1 - Math.exp(-8 * dt));
+  if (bowing) {
+    object.bowPhase = Number.isFinite(input.bowPhase) ? clamp(input.bowPhase, 0, 1) : object.bowing ? (object.bowPhase + dt / BOW_SECONDS) % 1 : 0;
+    const smooth = THREE.MathUtils.smoothstep;
+    object.kneel = smooth(object.bowPhase, 0.04, 0.34) * (1 - smooth(object.bowPhase, 0.66, 0.96));
+    object.lean = smooth(object.bowPhase, 0.19, 0.45) * (1 - smooth(object.bowPhase, 0.55, 0.82));
+  } else {
+    const recover = Math.exp(-12 * dt);
+    object.kneel *= recover;
+    object.lean *= recover;
+  }
+  object.bowing = bowing;
+  object.hands = bowing ? 1 : THREE.MathUtils.lerp(object.hands, praying ? 1 : 0, 1 - Math.exp(-13 * dt));
   object.phase += dt * (walking ? 7.6 + speed * 4 : 2.3);
   const stride = walking && !seated ? Math.sin(object.phase) * (0.29 + speed * 0.20) : 0;
-  const bow = object.bow * (0.85 + 0.70 * Math.sin(time * 1.65));
-  body.position.y = -object.pose * 0.24 + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : Math.sin(time * 2.1) * 0.009) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
-  body.rotation.x = 0.04 * Number(walking) + bow * 0.63;
+  const sit = bowing ? 0 : object.pose;
+  const breathing = bowing ? 0 : Math.sin(time * 2.1) * 0.009;
+  body.position.y = -0.24 * sit - 0.26 * object.kneel - 0.115 * object.lean + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
+  torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean;
+  torso.position.z = 0.135 * object.lean;
   body.rotation.z = dancing ? Math.sin(time * 4) * 0.26 : 0;
-  head.rotation.x = bow * 0.18 - 0.025 * Math.sin(time * 1.6);
+  head.rotation.x = 0.10 * object.lean - (bowing ? 0 : 0.025 * Math.sin(time * 1.6));
   head.rotation.z = dancing ? Math.cos(time * 5) * 0.14 : 0;
   for (let i = 0; i < 2; i++) {
     const sign = i ? 1 : -1;
-    legs[i].rotation.x = sign * stride - object.pose * 0.91;
-    legs[i].rotation.z = sign * object.pose * 0.43;
-    arms[i].rotation.x = -sign * stride * 0.66 - (praying ? 1.18 : 0) - bow * 0.36;
-    arms[i].rotation.z = sign * (praying ? -0.60 : 0.12) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
+    legs[i].rotation.x = sign * stride - 0.91 * sit + 1.28 * object.kneel;
+    legs[i].rotation.z = sign * (0.43 * sit + 0.22 * object.kneel);
+    arms[i].rotation.x = -sign * stride * 0.66 - 1.19 * object.hands - 0.62 * object.lean;
+    arms[i].rotation.z = sign * (0.12 - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
   }
-  shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + object.pose * 0.18);
+  shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + 0.18 * sit + 0.31 * object.lean);
 }
 
 export function createWorld(canvas, { room = 'maru' } = {}) {
@@ -1385,7 +1449,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   mountains(scene);
   const { temple, mats } = createHall(scene, renderer);
   createCushions(temple);
-  const { plinth, statue } = createAltar(temple, mats);
+  const { plinth, statue, companions } = createAltar(temple, mats);
   createLanterns(temple, mats);
   const outdoors = new THREE.Group();
   scene.add(outdoors);
@@ -1395,21 +1459,28 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   autumnMaples(outdoors);
   const waterMap = createGardens(outdoors, renderer, mats);
   let disposed = false;
-  import('./vendor/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => (
-    new GLTFLoader().loadAsync(new URL('./assets/buddha.glb', import.meta.url).href)
-  )).then(({ scene: scan }) => {
-    if (disposed) return;
-    scan.position.set(0, 0.76, 0.01);
-    scan.scale.setScalar(3.25);
-    scan.traverse(node => {
-      if (!node.isMesh) return;
-      node.castShadow = true;
-      node.receiveShadow = true;
+  const modelLoader = import('./vendor/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader());
+  function installAltarScan(file, install) {
+    modelLoader.then(loader => loader.loadAsync(new URL(`./assets/${file}`, import.meta.url).href)).then(({ scene: scan }) => {
+      if (!disposed) install(scan);
+    }).catch(() => {
+      // Keep the procedural figure available when its museum scan cannot load.
     });
+  }
+  installAltarScan('buddha.glb', scan => {
+    scan.position.set(0, 0.76, 0.01);
+    prepareAltarScan(scan, 3.25);
     statue.visible = false;
     plinth.add(scan);
-  }).catch(() => {
-    // Keep the built-in sculpture available if the scan was not loaded.
+  });
+  installAltarScan('bodhisattva.glb', scan => {
+    const sculptures = [scan, scan.clone(true)];
+    companions.forEach(({ figure, fallback }, i) => {
+      const sculpture = sculptures[i];
+      prepareAltarScan(sculpture, 2.63, i === 1);
+      figure.add(sculpture);
+      fallback.visible = false;
+    });
   });
 
   const camera = new THREE.PerspectiveCamera(53, 1, 0.12, 147);
@@ -1422,6 +1493,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const pointer = new THREE.Vector2();
   const hit = new THREE.Vector3();
   const screen = new THREE.Vector3();
+  const pickSphere = new THREE.Sphere();
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
   let width = 0;
@@ -1503,15 +1575,48 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     renderer.render(scene, camera);
   }
 
-  function moveTarget(clientX, clientY) {
+  function pointRay(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) return null;
+    if (rect.width < 1 || rect.height < 1 || first) return false;
     pointer.set((clientX - rect.left) / rect.width * 2 - 1, 1 - (clientY - rect.top) / rect.height * 2);
+    if (Math.abs(pointer.x) > 1 || Math.abs(pointer.y) > 1) return false;
     ray.setFromCamera(pointer, camera);
+    return true;
+  }
+
+  function moveTarget(clientX, clientY) {
+    if (!pointRay(clientX, clientY)) return null;
     if (!ray.ray.intersectPlane(ground, hit) || hit.distanceTo(camera.position) > 65) return null;
     if (hit.z < 4.145 && hit.z > -12.8 && Math.abs(hit.x) < 11.81) ray.ray.intersectPlane(hallFloor, hit);
     const bounds = exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
     return { x: clamp(hit.x, bounds.minX, bounds.maxX), z: clamp(hit.z, bounds.minZ, bounds.maxZ) };
+  }
+
+  function pickPeer(clientX, clientY) {
+    if (!others.size || !pointRay(clientX, clientY)) return null;
+    let nearest = Infinity;
+    let selected = null;
+    for (const [id, peer] of others) {
+      if (!peer.root.visible) continue;
+      peer.head.getWorldPosition(pickSphere.center);
+      pickSphere.radius = 0.46;
+      let intersected = ray.ray.intersectSphere(pickSphere, hit);
+      if (!intersected) {
+        peer.torso.localToWorld(pickSphere.center.set(0, 0.16, 0));
+        pickSphere.radius = 0.50;
+        intersected = ray.ray.intersectSphere(pickSphere, hit);
+      }
+      if (!intersected) continue;
+      const distance = hit.distanceTo(ray.ray.origin);
+      if (distance >= nearest) continue;
+      nearest = distance;
+      selected = id;
+    }
+    if (selected === null) return null;
+    ray.far = Math.max(0, nearest - 0.03);
+    const obstructed = ray.intersectObject(temple, true).length > 0;
+    ray.far = Infinity;
+    return obstructed ? null : selected;
   }
 
   function project(x, z, y = 1.67) {
@@ -1550,6 +1655,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     });
     for (const mat of materials) {
       if (mat.map) maps.add(mat.map);
+      if (mat.normalMap) maps.add(mat.normalMap);
       mat.dispose();
     }
     for (const geometry of geometries) geometry.dispose();
@@ -1561,9 +1667,12 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   return {
     update,
     moveTarget,
+    pickPeer,
     setRoom,
     project,
     nearestCushion,
+    cushions: CUSHIONS,
+    hallEntrance: HALL_ENTRANCE,
     resetCamera,
     floorHeight,
     destinations: DESTINATIONS,

@@ -1,6 +1,6 @@
 const UPDATE_INTERVAL = 90;
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy }) {
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected }) {
   const query = new URLSearchParams({ id });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
@@ -33,16 +33,20 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     const abort = new AbortController();
     activeRequest = abort;
     pending = false;
+    const player = latestPlayer;
     let delay = UPDATE_INTERVAL;
 
     try {
       const response = await fetch('/api/presence', {
         method: 'POST',
         headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(latestPlayer),
+        body: JSON.stringify(player),
         signal: abort.signal,
       });
-      if (response.status >= 500 && session === token) {
+      if (response.status === 409 && session === token && player.seat === latestPlayer?.seat) {
+        const data = await response.json();
+        if (data.seat === latestPlayer?.seat) onSeatRejected?.(data.seat);
+      } else if (response.status >= 500 && session === token) {
         pending = true;
         delay = 500;
       }
@@ -70,9 +74,9 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   stream.addEventListener('occupancy', ({ data }) => {
     onOccupancy?.(JSON.parse(data));
   });
-  stream.addEventListener('capacity', () => {
+  stream.addEventListener('capacity', ({ data }) => {
     stream.close();
-    onOccupancy?.([{ room, region, instance, count: 100 }]);
+    onOccupancy?.([{ room, region, instance, count: JSON.parse(data).limit }]);
     setStatus('full');
   });
   stream.addEventListener('error', () => {
@@ -84,11 +88,11 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   });
 
   return {
-    send({ x, z, angle = 0, action = 'idle' }) {
+    send({ x, z, angle = 0, action = 'idle', seat = null }) {
       if (closed) return;
       if (latestPlayer?.x === x && latestPlayer.z === z &&
-          latestPlayer.angle === angle && latestPlayer.action === action) return;
-      latestPlayer = { x, z, angle, action };
+          latestPlayer.angle === angle && latestPlayer.action === action && latestPlayer.seat === seat) return;
+      latestPlayer = { x, z, angle, action, seat };
       pending = true;
       scheduleUpdate();
     },

@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './public/hall-layout.mjs';
 
 const publicDirectory = fileURLToPath(new URL('./public', import.meta.url));
 const mediaTypes = {
@@ -28,7 +29,6 @@ const mediaTypes = {
 
 const channels = new Map();
 const connections = new Map();
-const channelLimit = 100;
 
 function sendEvent(response, event, data) {
   if (response.destroyed) return;
@@ -84,6 +84,10 @@ function startPresence(response, params) {
   }
 
   const instance = /^(0|[1-9]\d{0,8})$/.test(instanceLabel) ? Number(instanceLabel) : instanceLabel;
+  if (room === 'maru' && (!Number.isInteger(instance) || instance >= CHANNEL_COUNT)) {
+    response.writeHead(400).end();
+    return;
+  }
   const key = JSON.stringify([region, room, instance]);
   const channel = channels.get(key) ?? { room, region, instance, clients: new Set() };
   response.writeHead(200, {
@@ -91,8 +95,8 @@ function startPresence(response, params) {
     'Cache-Control': 'no-cache, no-transform',
     'X-Accel-Buffering': 'no',
   });
-  if (channel.clients.size >= channelLimit) {
-    sendEvent(response, 'capacity', { limit: channelLimit });
+  if (channel.clients.size >= CHANNEL_LIMIT) {
+    sendEvent(response, 'capacity', { limit: CHANNEL_LIMIT });
     response.end();
     return;
   }
@@ -145,10 +149,11 @@ async function updatePresence(request, response) {
     response.writeHead(400).end();
     return;
   }
-  const { x, z, angle = 0, action = 'idle' } = state ?? {};
+  const { x, z, angle = 0, action = 'idle', seat = null } = state ?? {};
   const validCoordinate = (value) => Number.isFinite(value) && Math.abs(value) <= 10_000;
   if (![x, z].every(validCoordinate) || !Number.isFinite(angle) ||
-      typeof action !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(action)) {
+      typeof action !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(action) ||
+      (seat !== null && (!Number.isInteger(seat) || !CUSHIONS[seat]))) {
     response.writeHead(400).end();
     return;
   }
@@ -158,8 +163,13 @@ async function updatePresence(request, response) {
     return;
   }
 
-  connection.player = { id: connection.id, x, z, angle, action };
+  const taken = seat !== null && [...connection.channel.clients].some((other) => other !== connection && other.player?.seat === seat);
+  connection.player = { id: connection.id, x, z, angle, action, seat: taken ? (connection.player?.seat ?? null) : seat };
   schedulePeers(connection.channel);
+  if (taken) {
+    response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ seat }));
+    return;
+  }
   response.writeHead(204).end();
 }
 

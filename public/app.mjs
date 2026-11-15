@@ -1,5 +1,7 @@
 import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
+import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './hall-layout.mjs';
+import { createPracticeVisual } from './practice.mjs';
 
 const icons = {
   exit: '<path d="M13 4h7v16h-7M15 12H4m0 0 4-4m-4 4 4 4"/>',
@@ -25,7 +27,8 @@ const instrument = byId('practice-object');
 const entry = byId('entry');
 const audio = createAudio();
 const steps = ['첫 번째', '두 번째', '세 번째', '네 번째', '다섯 번째'];
-const regions = { apac: '아시아', na: '북미', eu: '유럽' };
+const regions = ['apac', 'na', 'eu'];
+const BOW_DURATION = 2600;
 const points = [
   { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25 },
   { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0 },
@@ -61,9 +64,9 @@ document.querySelectorAll('[data-icon]').forEach((node) => setIcon(node, node.da
 const query = new URLSearchParams(location.search);
 const settings = savedSettings();
 const id = globalThis.crypto?.randomUUID?.() ?? `guest-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle' };
-let instance = Math.max(0, Math.min(99, Number.parseInt(query.get('instance'), 10) || 0));
-let region = Object.hasOwn(regions, query.get('region')) ? query.get('region') : 'apac';
+const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null };
+let instance = Math.max(0, Math.min(CHANNEL_COUNT - 1, Number.parseInt(query.get('instance'), 10) || 0));
+const region = regions.includes(query.get('region')) ? query.get('region') : 'apac';
 let world;
 let peerList = [];
 let occupancy = [];
@@ -71,17 +74,19 @@ let presence;
 let connected = 'connecting';
 let frame;
 let last = 0;
+let lastWorldFrame = 0;
 let target;
 let targetPlace;
 let stalled = 0;
 let practiceMode;
+let practiceVisual;
+let moktakTimer;
+let preparingWorld;
 let sound = false;
 let personalChant = false;
 let totalBeads = 0;
-let moktakCount = 0;
-let bowStarted = 0;
+let bowSession;
 let greetUntil = 0;
-let totalBows = 0;
 let near;
 let prayerActive = false;
 let toastTimer;
@@ -89,6 +94,8 @@ let lastPrayCheck = 0;
 let hintTimer;
 const keys = new Set();
 const labels = new Map();
+const revealedNames = new Map();
+const rejectedSeats = new Map();
 const pointers = new Map();
 const bounds = () => world?.bounds ?? { minX: -14, maxX: 14, minZ: -6.07, maxZ: 36 };
 
@@ -108,8 +115,14 @@ function status(message) {
 function refreshRooms() {
   document.querySelectorAll('[data-room-instance]').forEach((button) => {
     const item = occupancy.find((entry) => entry.room === 'maru' && entry.region === region && Number(entry.instance) === Number(button.dataset.roomInstance));
-    button.querySelector('small').textContent = `${item?.count ?? 0} / 100`;
+    const current = button.getAttribute('aria-current') === 'true';
+    const count = item?.count ?? 0;
+    button.querySelector('small').textContent = `${count} / ${CHANNEL_LIMIT}명${current ? ' · 이용 중' : ''}`;
+    button.disabled = current ? connected === 'online' : count >= CHANNEL_LIMIT;
   });
+  const current = occupancy.find((entry) => entry.room === 'maru' && entry.region === region && Number(entry.instance) === instance);
+  const visitors = byId('show-visitors');
+  if (visitors) visitors.textContent = `${current?.count ?? 0}명 함께 있는 중`;
   const indicator = byId('connection-state');
   if (indicator) indicator.textContent = { online: '연결됨', offline: '재연결 중', connecting: '연결 중', full: '정원 초과' }[connected];
 }
@@ -117,6 +130,8 @@ function refreshRooms() {
 function join() {
   presence?.close();
   peerList = [];
+  revealedNames.clear();
+  rejectedSeats.clear();
   occupancy = [];
   connected = 'connecting';
   const url = new URL(location.href);
@@ -127,13 +142,26 @@ function join() {
   byId('room-number').textContent = `${instance + 1}`.padStart(2, '0');
   presence = connectPresence({
     id, room: 'maru', instance, region,
-    onPeers(next) { peerList = next; },
+    onPeers(next) { peerList = next; refreshVisitors(); },
     onStatus(next) {
       connected = next;
       refreshRooms();
       if (next === 'full') status('이 서버가 가득 찼어요. 다른 서버를 골라 주세요.');
     },
     onOccupancy(next) { occupancy = next; refreshRooms(); },
+    onSeatRejected(seat) {
+      if (player.seat !== seat) return;
+      rejectedSeats.set(seat, performance.now() + 1800);
+      if (bowSession) {
+        stopTravel();
+        player.seat = null;
+        bowSession = { phase: 'search', retryAt: 0 };
+      } else {
+        player.seat = null;
+        player.action = 'idle';
+        status('다른 순례자가 쓰고 있는 방석이에요.');
+      }
+    },
   });
   presence.send(player);
 }
@@ -210,15 +238,43 @@ function showMap() {
 }
 
 function showRooms() {
-  showPanel('산사 서버 선택', `<div class="region-row"><label>지역 <select id="region">${Object.entries(regions).map(([key, name]) => `<option value="${key}" ${region === key ? 'selected' : ''}>${name}</option>`).join('')}</select></label><span id="connection-state"></span></div><div class="room-grid">${Array.from({ length: 100 }, (_, number) => `<button data-room-instance="${number}" ${number === instance ? 'class="current" aria-current="true"' : ''}>산사 ${`${number + 1}`.padStart(2, '0')}<small></small></button>`).join('')}</div>`);
+  showPanel('산사 서버', `<p>어느 서버에서도 같은 산사를 이용할 수 있어요.</p><div class="region-row"><span>현재 · 산사 서버 ${instance + 1}</span><button id="show-visitors" class="panel-action" aria-haspopup="dialog"></button></div><div class="region-row"><span id="connection-state" role="status"></span><button id="room-refresh" class="panel-action">인원 새로고침</button></div><div class="room-grid" aria-label="산사 서버 목록">${Array.from({ length: CHANNEL_COUNT }, (_, number) => `<button data-room-instance="${number}" ${number === instance ? 'class="current" aria-current="true"' : ''}>산사 서버 ${number + 1}<small></small></button>`).join('')}</div>`);
   refreshRooms();
-  byId('region').addEventListener('change', (event) => { region = event.target.value; join(); });
+  byId('show-visitors').onclick = showVisitors;
+  byId('room-refresh').onclick = async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/occupancy', { cache: 'no-store' });
+      if (!response.ok) throw Error('occupancy');
+      occupancy = await response.json();
+      refreshRooms();
+    } catch { status('인원을 다시 확인하지 못했어요.'); }
+    finally { button.disabled = false; }
+  };
   panelContent.querySelectorAll('[data-room-instance]').forEach((button) => button.addEventListener('click', () => {
     const selection = Number(button.dataset.roomInstance);
     if (selection !== instance) { instance = selection; resetPosition(); join(); }
     else if (connected === 'full' || connected === 'offline') join();
     panel.close();
   }));
+}
+
+function refreshVisitors() {
+  const list = byId('visitor-list');
+  if (!list) return;
+  const ids = connected === 'online' ? [player.id, ...peerList.map((peer) => peer.id)] : [];
+  byId('visitor-count').textContent = `${ids.length}/${CHANNEL_LIMIT}`;
+  list.replaceChildren(...ids.map((id) => {
+    const item = document.createElement('li');
+    item.textContent = `${nickname(id)}${id === player.id ? ' · 나' : ''}`;
+    return item;
+  }));
+}
+
+function showVisitors() {
+  showPanel('함께 있는 사람', '<p id="visitor-count"></p><ul class="visitors" id="visitor-list" aria-label="함께 있는 사람"></ul><p>동자승을 누르면 이름이 잠깐 보여요. 합장을 눌러 함께 있는 사람들에게 인사해 보세요.</p>');
+  refreshVisitors();
 }
 
 function showSettings() {
@@ -245,7 +301,7 @@ function showSettings() {
     <div class="setting"><label><input type="checkbox" data-toggle="background" ${settings.background ? 'checked' : ''}> 백그라운드 재생</label></div>
     <details class="setting"><summary>음원 정보</summary><p>염불소리1·목탁2 · 김용배 · 한국저작권위원회 공유마당 · CC BY 4.0. <a href="./assets/SOUND-LICENSES.txt" target="_blank" rel="noreferrer">원본과 변경 내역</a></p></details>
     <details class="setting"><summary>불상 자료</summary><p><a href="https://www.museum.go.kr/MUSEUM/contents/M0505000000.do?relicId=1116&amp;schM=view&amp;searchId=search" target="_blank" rel="noreferrer">국립중앙박물관 소장 금동불좌상·금동보살입상(덕수2116)</a>의 좌상 3D 자료 · 공공누리 제1유형. <a href="./assets/BUDDHA-LICENSE.txt" target="_blank" rel="noreferrer">변경 내역</a></p></details>
-    <details class="setting"><summary>조작 방법</summary><p>바닥 클릭 또는 방향키·WASD로 이동합니다. 드래그로 시점을 돌리고 휠이나 두 손가락으로 확대합니다. 1 절하기 · 2 목탁 · 3 합장 · 4 염주 · P 사진 찍기.</p></details>
+    <details class="setting"><summary>조작 방법</summary><p>바닥 클릭 또는 방향키·WASD로 이동합니다. 드래그로 시점을 돌리고 휠이나 두 손가락으로 확대합니다. 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
     <button id="capture" class="panel-action">산사 사진 찍기</button>
     <p>공개 산사 체험을 바탕으로 제작한 재현 프로젝트입니다. <a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사</a></p>
   `);
@@ -272,6 +328,7 @@ function stopTravel() {
 function resetPosition() {
   const start = point('entrance');
   stopTravel();
+  stopBowing();
   player.x = start.x;
   player.z = start.z;
   player.angle = Math.PI;
@@ -280,104 +337,206 @@ function resetPosition() {
 }
 
 function stopBowing() {
-  bowStarted = 0;
+  bowSession = undefined;
+  if (player.action === 'bow' || player.seat !== null) player.action = 'idle';
+  player.seat = null;
+  player.bowPhase = undefined;
   byId('bow').setAttribute('aria-pressed', false);
   byId('bow-text').textContent = '절하기';
+}
+
+function routeTo(destination, fromMap = false) {
+  stopTravel();
+  const [next, ...remaining] = world?.route?.(player, destination) ?? [destination];
+  if (!next) return false;
+  target = { ...next, path: remaining };
+  targetPlace = fromMap ? destination : undefined;
+  byId('stop-travel').hidden = !fromMap;
+  byId('hint').classList.add('dim');
+  return true;
 }
 
 function goTo(destination, fromMap = false) {
   stopBowing();
   greetUntil = 0;
-  stopTravel();
-  const [next, ...remaining] = world?.route?.(player, destination) ?? [destination];
-  if (!next) return;
-  target = { ...next, path: remaining };
-  targetPlace = fromMap ? destination : undefined;
-  byId('stop-travel').hidden = !fromMap;
-  byId('hint').classList.add('dim');
+  routeTo(destination, fromMap);
 }
 
 function greet() {
-  if (entry.hidden && !practiceMode) {
-    stopTravel();
-    stopBowing();
-    greetUntil = performance.now() + 1750;
-    audio.play('greet');
+  if (!entry.hidden || practiceMode) return;
+  if (bowSession?.phase === 'active' || bowSession?.phase === 'finish') {
+    bowSession.greetAfter = true;
+    return;
   }
+  stopTravel();
+  stopBowing();
+  greetUntil = performance.now() + 1750;
+  audio.play('greet');
+}
+
+function seatAvailable({ id }) {
+  return (rejectedSeats.get(id) ?? 0) <= performance.now() && !peerList.some((peer) => peer.seat === id);
 }
 
 function bow() {
-  if (bowStarted) { stopBowing(); return; }
+  if (bowSession?.phase === 'active') {
+    bowSession.phase = 'finish';
+    byId('bow-text').textContent = '멈추는 중';
+    return;
+  }
+  if (bowSession) {
+    if (bowSession.phase !== 'finish') { stopBowing(); stopTravel(); }
+    return;
+  }
   closePractice();
   stopTravel();
   greetUntil = 0;
-  const cushion = world?.nearestCushion?.(player.x, player.z);
-  if (cushion && Math.hypot(cushion.x - player.x, cushion.z - player.z) < 2) {
+  player.action = 'idle';
+  const entrance = world.hallEntrance;
+  const outside = entrance && (player.z >= 3.48 || player.z < -11.19 || Math.abs(player.x) > 11.1);
+  const approaching = outside && Math.hypot(player.x - entrance.x, player.z - entrance.z) > 1.3 && routeTo(entrance);
+  bowSession = { phase: approaching ? 'entrance' : 'search', retryAt: 0 };
+  byId('bow').setAttribute('aria-pressed', true);
+  byId('bow-text').textContent = '멈추기';
+}
+
+function advanceBow(now) {
+  const session = bowSession;
+  if (!session) return;
+  if (session.phase === 'entrance' && !target) {
+    stopBowing();
+    status('청연당 안에서 빈 방석을 찾아 절할 수 있어요.');
+  } else if (session.phase === 'search' && now >= session.retryAt) {
+    const candidates = (world.cushions ?? CUSHIONS).filter(seatAvailable).sort((a, b) =>
+      Math.hypot(player.x - a.x, player.z - a.z) - Math.hypot(player.x - b.x, player.z - b.z));
+    const cushion = candidates.find((seat) => routeTo(seat));
+    if (!cushion) {
+      if (!session.retryAt) status('빈 방석이 나면 절을 시작할게요.');
+      session.retryAt = now + 600;
+      return;
+    }
+    player.seat = cushion.id;
+    session.cushion = cushion;
+    session.phase = 'travel';
+  } else if (session.phase === 'travel' && !target) {
+    const { cushion } = session;
+    if (Math.hypot(player.x - cushion.x, player.z - cushion.z) > .25) {
+      rejectedSeats.set(cushion.id, now + 1800);
+      player.seat = null;
+      session.phase = 'search';
+      session.retryAt = now + 250;
+      return;
+    }
     player.x = cushion.x;
     player.z = cushion.z;
+    player.angle = Math.PI;
+    session.phase = 'active';
+    session.started = now;
+    audio.play('bow');
+  } else if (session.phase === 'greeting' && now >= greetUntil) {
+    session.phase = 'active';
+    session.started = now;
+    audio.play('bow');
   }
-  if (player.z < 3 && Math.abs(player.x) < 6) player.angle = Math.PI;
-  bowStarted = performance.now();
-  totalBows = 0;
-  byId('bow').setAttribute('aria-pressed', true);
-  byId('bow-text').textContent = '절 멈추기';
-  audio.play('bow');
+  if (session.phase !== 'active' && session.phase !== 'finish') return;
+  const elapsed = now - session.started;
+  if (elapsed >= BOW_DURATION) {
+    if (session.phase === 'finish') {
+      stopBowing();
+      if (session.greetAfter) greet();
+      return;
+    }
+    if (session.greetAfter) {
+      session.greetAfter = false;
+      session.phase = 'greeting';
+      greetUntil = now + 1750;
+      player.bowPhase = undefined;
+      audio.play('greet');
+      return;
+    }
+    session.started = now;
+    audio.play('bow');
+  }
+  player.action = 'bow';
+  player.bowPhase = (now - session.started) / BOW_DURATION;
 }
 
 function renderInstrument() {
-  if (practiceMode !== 'beads') {
-    byId('count').textContent = moktakCount;
-    return;
-  }
-  const round = Math.floor(totalBeads / 108);
-  byId('count').textContent = totalBeads % 108;
+  if (practiceMode !== 'beads') return;
+  const round = Math.floor(Math.max(0, totalBeads - 1) / 108);
+  byId('count').textContent = totalBeads === 0 ? 0 : ((totalBeads - 1) % 108) + 1;
   byId('round').textContent = `${steps[round] ?? `${round + 1}번째`} 바퀴`;
-  const loop = instrument.firstElementChild;
-  if (loop) loop.style.transform = `rotate(${totalBeads * 18}deg)`;
 }
 
-function strike() {
+function strike(direction = 1) {
   if (practiceMode === 'beads') {
     totalBeads += 1;
     audio.play(totalBeads % 108 === 0 ? 'bell' : 'bead');
     if (totalBeads % 108 === 0) status('염주 한 바퀴를 돌았어요.');
   } else if (practiceMode === 'moktak') {
-    moktakCount += 1;
     audio.play('moktak');
-    const wood = instrument.firstElementChild;
-    wood.classList.remove('hit');
-    requestAnimationFrame(() => wood.classList.add('hit'));
+  }
+  practiceVisual?.advance(direction);
+  const art = instrument.querySelector('.bead-loop, .moktak-art');
+  if (art) {
+    art.classList.remove('hit');
+    requestAnimationFrame(() => art.classList.add('hit'));
   }
   renderInstrument();
+}
+
+function setMoktakAuto(enabled) {
+  clearInterval(moktakTimer);
+  moktakTimer = undefined;
+  if (enabled && practiceMode === 'moktak') {
+    changeSound(true);
+    strike();
+    moktakTimer = setInterval(strike, 920);
+  }
+  byId('practice-auto').setAttribute('aria-pressed', Boolean(moktakTimer));
+  byId('practice-auto').textContent = moktakTimer ? 'Ⅱ  자동재생 멈추기' : '▷  자동재생';
 }
 
 function closePractice() {
   if (!practiceMode) return;
   const previous = practiceMode;
+  setMoktakAuto(false);
+  practiceVisual?.dispose();
+  practiceVisual = undefined;
   practiceMode = undefined;
   practice.hidden = true;
   byId('beads').setAttribute('aria-pressed', false);
   byId('moktak').setAttribute('aria-pressed', false);
-  byId(previous).focus();
+  if (!frame) {
+    byId('game').classList.remove('beads-only');
+    entry.hidden = false;
+    byId('loading-practice').focus();
+  } else byId(previous).focus();
 }
 
 function openPractice(mode) {
   if (practiceMode === mode) { closePractice(); return; }
+  if (practiceMode) closePractice();
   stopBowing();
   stopTravel();
   practiceMode = mode;
   practice.hidden = false;
   const beads = mode === 'beads';
+  practice.dataset.mode = mode;
   practice.setAttribute('aria-label', beads ? '염주 돌리기' : '목탁 두드리기');
   byId('beads').setAttribute('aria-pressed', beads);
   byId('moktak').setAttribute('aria-pressed', !beads);
-  byId('count-unit').textContent = beads ? ' / 108' : ' 번';
-  byId('round').hidden = !beads;
-  byId('practice-hint').textContent = beads ? '잡고 쓸어 넘기기' : '눌러서 목탁 두드리기';
+  byId('practice-count').hidden = !beads;
+  byId('practice-auto').hidden = beads;
+  byId('practice-sound').hidden = !beads;
+  byId('practice-close').textContent = beads ? '←  접기' : '×';
+  byId('practice-close').setAttribute('aria-label', beads ? '염주 접기' : '목탁 닫기');
   instrument.setAttribute('aria-label', beads ? '염주 한 알 굴리기' : '목탁 두드리기');
-  instrument.innerHTML = beads ? `<span aria-hidden="true" class="bead-loop">${Array.from({ length: 20 }, (_, n) => {
+  instrument.replaceChildren();
+  practiceVisual = createPracticeVisual(instrument, mode);
+  if (!practiceVisual) instrument.innerHTML = beads ? `<span aria-hidden="true" class="bead-loop">${Array.from({ length: 20 }, (_, n) => {
     const angle = n * Math.PI / 10;
-    return `<i style="left:${50 + Math.sin(angle) * 35}%;top:${50 + Math.cos(angle) * 39}%"></i>`;
+    return `<i style="left:${50 + Math.sin(angle) * 40}%;top:${50 + Math.cos(angle) * 40}%"></i>`;
   }).join('')}</span>` : '<span aria-hidden="true" class="moktak-art"></span>';
   renderInstrument();
   instrument.focus({ preventScroll: true });
@@ -389,10 +548,12 @@ function nearbyPlace() {
   const cushion = world?.nearestCushion?.(player.x, player.z);
   const closest = available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < 1.4)
     ?? (cushion?.distance < .85 ? point('hall') : undefined);
-  if (closest?.id === near?.id) return;
   near = closest;
-  interact.hidden = !near;
-  if (near) interact.textContent = { bell: '범종 울리기', pagoda: '탑돌이', hall: '방석에 앉기', pond: '잠깐 앉기' }[near.id];
+  interact.hidden = !near || Boolean(bowSession);
+  if (near) {
+    const label = player.action === 'sit' ? '자리에서 일어나기' : { bell: '범종 울리기', pagoda: '탑돌이', hall: '방석에 앉기', pond: '잠깐 앉기' }[near.id];
+    if (interact.textContent !== label) interact.textContent = label;
+  }
 }
 
 function interact() {
@@ -405,15 +566,19 @@ function interact() {
     goTo(circle[0], true);
     if (target) target.path.push(...circle.slice(1));
   } else {
+    const wasSeated = player.action === 'sit';
     stopTravel();
     stopBowing();
-    if (player.action === 'sit') player.action = 'idle';
+    if (wasSeated) player.action = 'idle';
     else {
-      const cushion = near.id === 'hall' ? world?.nearestCushion?.(player.x, player.z) : undefined;
+      const nearby = near.id === 'hall' ? world.nearestCushion?.(player.x, player.z) : undefined;
+      const cushion = nearby && CUSHIONS.find(({ x, z }) => x === nearby.x && z === nearby.z);
       if (cushion) {
+        if (!seatAvailable(cushion)) { status('다른 순례자가 쓰고 있는 방석이에요.'); return; }
         player.x = cushion.x;
         player.z = cushion.z;
         player.angle = Math.PI;
+        player.seat = cushion.id;
       }
       player.action = 'sit';
     }
@@ -436,9 +601,10 @@ function updateLabels() {
   const shown = new Set();
   for (const actor of [player, ...peerList]) {
     const own = actor === player;
+    if (!own && !revealedNames.has(actor.id)) continue;
     const labelHeight = actor.action === 'sit' ? 1.48 : actor.action === 'bow' ? 1.25 : 2.04;
     const projected = world.project(actor.x, actor.z, labelHeight);
-    if (!projected || projected.visible === false || !Number.isFinite(projected.x) || (!own && Math.hypot(actor.x - player.x, actor.z - player.z) > 11)) continue;
+    if (!projected || projected.visible === false || !Number.isFinite(projected.x)) continue;
     shown.add(actor.id);
     let label = labels.get(actor.id);
     if (!label) {
@@ -458,6 +624,7 @@ function updateLabels() {
 function animate(now) {
   const dt = Math.min(.05, (now - (last || now)) / 1000);
   last = now;
+  for (const [id, expiry] of revealedNames) if (expiry <= now) revealedNames.delete(id);
   if (now - lastPrayCheck > 15000) { nextPrayer(); lastPrayCheck = now; }
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
@@ -500,14 +667,17 @@ function animate(now) {
         if (stalled > 1.2) stopTravel();
       }
     }
-  } else if (bowStarted) {
-    player.action = 'bow';
-    const completed = Math.floor((now - bowStarted) / 2600);
-    if (completed > totalBows) { audio.play('bow'); totalBows = completed; }
-  } else if (now < greetUntil) player.action = 'greet';
-  else if (player.action !== 'sit') player.action = 'idle';
-  world.update(dt, player, peerList);
-  updateLabels();
+  } else {
+    if (now < greetUntil) player.action = 'greet';
+    else if (player.action !== 'sit') player.action = 'idle';
+    advanceBow(now);
+  }
+  if ((!practiceMode && !panel.open) || now - lastWorldFrame >= 100) {
+    const worldDt = Math.min(.07, (now - (lastWorldFrame || now)) / 1000);
+    world.update(worldDt, player, peerList);
+    updateLabels();
+    lastWorldFrame = now;
+  }
   nearbyPlace();
   presence?.send(player);
   frame = requestAnimationFrame(animate);
@@ -515,6 +685,7 @@ function animate(now) {
 
 function start() {
   if (frame) return;
+  byId('game').classList.remove('beads-only');
   resetPosition();
   audio.setAmbience('maru');
   updateMixer();
@@ -525,11 +696,13 @@ function start() {
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => byId('hint').classList.add('dim'), 11000);
   last = 0;
+  lastWorldFrame = 0;
   frame = requestAnimationFrame(animate);
 }
 
 function leave() {
   closePractice();
+  totalBeads = 0;
   stopBowing();
   stopTravel();
   changeSound(false);
@@ -540,6 +713,7 @@ function leave() {
   frame = undefined;
   byId('entry-message').textContent = '산사에서 잠깐 쉬었다 왔어요.';
   byId('progress').hidden = true;
+  byId('loading-practice').hidden = true;
   byId('enter').textContent = '다시 들어가기';
   byId('enter').hidden = false;
   entry.hidden = false;
@@ -576,6 +750,11 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   const tracked = pointers.delete(event.pointerId);
   touchDistance = undefined;
   if (tracked && !dragging && type === 'pointerup') {
+    const peer = world?.pickPeer?.(event.clientX, event.clientY);
+    if (peer) {
+      revealedNames.set(peer, performance.now() + 2600);
+      return;
+    }
     const destination = world?.moveTarget(event.clientX, event.clientY);
     if (destination) goTo(destination);
   }
@@ -589,25 +768,33 @@ instrument.addEventListener('pointermove', (event) => {
   if (practiceMode !== 'beads' || beadStart === undefined) return;
   const distance = event.clientY - beadStart;
   const count = Math.trunc(Math.abs(distance) / 32);
-  for (let step = 0; step < count; step += 1) strike();
+  for (let step = 0; step < count; step += 1) strike(Math.sign(distance));
   if (count) { beadStart += Math.sign(distance) * count * 32; beadMoved = true; }
 });
 instrument.addEventListener('pointerup', () => { beadStart = undefined; });
 instrument.addEventListener('pointercancel', () => { beadStart = undefined; });
 instrument.addEventListener('click', (event) => { if (!beadMoved || event.detail === 0) strike(); beadMoved = false; });
-instrument.addEventListener('wheel', (event) => { if (practiceMode === 'beads') { event.preventDefault(); strike(); } }, { passive: false });
+instrument.addEventListener('wheel', (event) => { if (practiceMode === 'beads') { event.preventDefault(); strike(Math.sign(event.deltaY) || 1); } }, { passive: false });
 
 document.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (panel.open || !entry.hidden || event.ctrlKey || event.metaKey || event.altKey) return;
   if (practiceMode) {
     if (key === 'escape') closePractice();
-    if (key === 'arrowdown' || key === 'arrowup') { event.preventDefault(); if (!event.repeat) strike(); }
+    if (practiceMode === 'beads' && (key === 'arrowdown' || key === 'arrowup' || (key === ' ' && event.target === instrument))) {
+      event.preventDefault();
+      if (!event.repeat) strike(key === 'arrowup' ? -1 : 1);
+    }
     return;
   }
   if (['input', 'select', 'textarea'].includes(event.target.tagName?.toLowerCase())) return;
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) { event.preventDefault(); keys.add(key); }
-  if (!event.repeat) ({ 1: bow, 2: () => openPractice('moktak'), 3: greet, 4: () => openPractice('beads'), p: capture })[key]?.();
+  if (key === ' ' && event.target.closest('button')) return;
+  const shortcut = ({ 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
+  if (shortcut) {
+    event.preventDefault();
+    if (!event.repeat) shortcut();
+  }
 });
 document.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener('blur', () => keys.clear());
@@ -627,27 +814,38 @@ byId('bow').onclick = bow;
 byId('beads').onclick = () => openPractice('beads');
 byId('moktak').onclick = () => openPractice('moktak');
 byId('practice-close').onclick = closePractice;
+byId('practice-auto').onclick = () => setMoktakAuto(!moktakTimer);
 byId('panel-close').onclick = () => panel.close();
 panel.addEventListener('click', (event) => { if (event.target === panel) panel.close(); });
 byId('exit').onclick = leave;
 byId('support').onclick = () => showPanel('공양미 보태기', '<p>원본 산사의 후원 메뉴는 공식 사이트에서 확인할 수 있어요.</p><p><a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사 열기 ↗</a></p>');
+byId('loading-practice').onclick = () => {
+  byId('game').classList.add('beads-only');
+  entry.hidden = true;
+  openPractice('beads');
+};
 
 async function boot() {
   byId('enter').hidden = true;
+  preparingWorld = setTimeout(() => { byId('loading-practice').hidden = false; }, 2200);
   try {
     byId('entry-message').textContent = '산사의 풍경을 불러오고 있어요.';
     byId('progress').value = 2;
     const { createWorld } = await import('./world.mjs');
     byId('progress').value = 3;
     world = createWorld(canvas, { room: 'maru' });
+    byId('loading-practice').hidden = true;
     byId('enter').onclick = start;
     byId('progress').value = 4;
     start();
   } catch (error) {
     console.error(error);
     byId('entry-message').textContent = '풍경을 불러오지 못했어요. 3D를 지원하는 브라우저에서 다시 시도해 주세요.';
+    byId('loading-practice').hidden = false;
     byId('enter').hidden = false;
     byId('enter').onclick = () => location.reload();
+  } finally {
+    clearTimeout(preparingWorld);
   }
 }
 

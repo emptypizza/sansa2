@@ -48,9 +48,10 @@
       <div class="practice-shade"></div>
       <div class="practice-body">
         <button id="practice-object" class="practice-object" aria-label="염주 한 알 굴리기"></button>
-        <div class="practice-count" aria-live="polite"><strong id="count">0</strong><span id="count-unit"> / 108</span><small id="round">첫 번째 바퀴</small><small id="practice-hint">잡고 쓸어 넘기기</small></div>
+        <div class="practice-count" id="practice-count" aria-live="polite"><strong id="count">0</strong><span> / 108</span><small id="round">첫 번째 바퀴</small><small>잡고 쓸어 넘기기</small></div>
       </div>
       <div class="glass practice-tools">
+        <button id="practice-auto" class="pill" aria-pressed="false" hidden>▷ &nbsp;자동재생</button>
         <button id="practice-close" class="pill">← &nbsp;접기</button>
         <button id="practice-sound" class="icon-button sound" aria-label="소리 켜기" aria-pressed="false" data-icon="mute"></button>
       </div>
@@ -67,6 +68,7 @@
     <p id="entry-message">산사에 들어갈 준비를 하고 있어요.</p>
     <progress id="progress" max="4" value="1" aria-label="입장 준비 단계"></progress>
     <p>잠시 후 돌길을 따라 산사를 둘러볼 수 있어요.</p>
+    <button id="loading-practice" hidden>염주 먼저 굴리기</button>
     <button id="enter" hidden>다시 들어가기</button>
   </section>
   <noscript>산사에 들어가려면 브라우저의 JavaScript를 켜주세요.</noscript>
