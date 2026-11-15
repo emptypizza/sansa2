@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CUSHION_COLUMNS, CUSHION_ROWS, CUSHIONS, INCENSE_APPROACH, INCENSE_EXIT, INCENSE_SEQUENCE_DURATION, INCENSE_BURN_DURATION } from './hall-layout.mjs';
 import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 import { BELL_PAVILION, BELL_APPROACH, BELL_REACH, PAGODA, PAGODA_APPROACH, PAGODA_BOW_DURATION } from './outdoor-rituals.mjs';
+import { buildAutumnFoliage } from './autumn-foliage.mjs';
 
 const TAU = Math.PI * 2;
 const BOW_PREPARE_END = 550 / BOW_ACTION_DURATION;
@@ -215,17 +216,31 @@ function altarMural(renderer) {
 }
 
 function gradientSky(renderer) {
-  const map = texture(renderer, 4, 256, (ctx, width, height) => {
+  const map = texture(renderer, 1024, 288, (ctx, width, height) => {
     const gradient = ctx.createLinearGradient(0, 0, 0, height);
-    gradient.addColorStop(0, '#508bcb');
-    gradient.addColorStop(0.42, '#78b2e1');
-    gradient.addColorStop(0.55, '#9bc7e8');
-    gradient.addColorStop(0.76, '#e1e5de');
-    gradient.addColorStop(1, '#c9cfaa');
+    gradient.addColorStop(0, '#426587');
+    gradient.addColorStop(0.30, '#6083a5');
+    gradient.addColorStop(0.43, '#7197b5');
+    gradient.addColorStop(0.53, '#8db1c7');
+    gradient.addColorStop(0.70, '#b7c5c4');
+    gradient.addColorStop(1, '#c7c8aa');
     ctx.fillStyle = gradient;
     ctx.fillRect(0, 0, width, height);
+    for (const [u, v, across, deep, angle, opacity] of [[0.69, 0.403, 0.064, 0.013, -0.06, 0.20], [0.737, 0.369, 0.063, 0.009, 0.052, 0.17], [0.768, 0.388, 0.036, 0.008, -0.08, 0.22], [0.811, 0.414, 0.050, 0.012, -0.055, 0.18]]) {
+      ctx.save();
+      ctx.translate(u * width, v * height);
+      ctx.rotate(angle);
+      ctx.scale(across * width, deep * height);
+      const veil = ctx.createRadialGradient(-0.17, 0.05, 0, 0, 0, 1);
+      veil.addColorStop(0, `rgba(237,234,219,${opacity})`);
+      veil.addColorStop(0.45, `rgba(233,231,213,${opacity * 0.58})`);
+      veil.addColorStop(1, 'rgba(223,225,211,0)');
+      ctx.fillStyle = veil;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
   });
-  return new THREE.Mesh(new THREE.SphereGeometry(130, 24, 16), new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
+  return new THREE.Mesh(new THREE.SphereGeometry(146, 38, 24), new THREE.MeshBasicMaterial({ map, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false }));
 }
 
 function mesh(parent, geometry, mat, x, y, z, sx, sy, sz) {
@@ -570,11 +585,14 @@ function cafeDeckHeight(x, z) {
   return 0;
 }
 
+const GATE_X = 2.8;
 const GATE_Z = 22.0;
+const GATE_POST_SPAN = 2.6;
+const ENTRY = { x: -2.04, z: 25.8 };
 const EXTERIOR_BOUNDS = { minX: -29, maxX: 24, minZ: -38, maxZ: 36 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
 const DESTINATIONS = {
-  entrance: { x: -2.8, z: GATE_Z + 7.5 },
+  entrance: ENTRY,
   hall: { x: 0, z: -3.89 },
   cafe: { x: CAFE_PICKUP.x, z: CAFE_PICKUP.z },
   trail: { x: -15.07, z: -2.6 },
@@ -590,7 +608,7 @@ const DESTINATIONS = {
 const FIXED_POSTS = [
   ...[-11.1, -7.35, -3.66, 3.66, 7.35, 11.1].flatMap(x => [[x, 3.8], [x, -11.19]]),
   ...[-7.45, -3.72, 0.02].flatMap(z => [[-11.1, z], [11.1, z]]),
-  [-6.54, GATE_Z], [6.54, GATE_Z],
+  [GATE_X - GATE_POST_SPAN, GATE_Z], [GATE_X + GATE_POST_SPAN, GATE_Z],
   ...[-2.13, 2.13].flatMap(x => [-1.69, 1.69].map(z => [BELL_PAVILION.x + x, BELL_PAVILION.z + z])),
   [9.1, -1.6], [9, 3.4], [15.2, -1.7], [15.2, 3.5]
 ];
@@ -1022,68 +1040,153 @@ function createLanterns(temple, mats) {
   }
 }
 
+const APPROACH_PROFILE = [
+  [4.12, -7.15, 7.2], [6.8, -6.78, 7.20], [10.6, -5.18, 7.27], [14.45, -3.48, 7.37],
+  [18.10, -1.96, 7.86], [21.95, -1.34, 8.16], [25.30, -0.72, 8.58], [30.60, -0.26, 9.05],
+  [36.30, 0.13, 9.64], [42.4, 0.46, 10.46],
+];
+
+function approachEdges(z) {
+  const first = APPROACH_PROFILE[0];
+  const last = APPROACH_PROFILE.at(-1);
+  if (z <= first[0]) return first.slice(1);
+  if (z >= last[0]) return last.slice(1);
+  const next = APPROACH_PROFILE.findIndex(row => row[0] >= z);
+  const [nearZ, nearLeft, nearRight] = APPROACH_PROFILE[next - 1];
+  const [farZ, farLeft, farRight] = APPROACH_PROFILE[next];
+  const blend = (z - nearZ) / (farZ - nearZ);
+  return [THREE.MathUtils.lerp(nearLeft, farLeft, blend), THREE.MathUtils.lerp(nearRight, farRight, blend)];
+}
+
+function dustyVerge(scene, renderer) {
+  const dust = speckledStone(renderer, '#a88755', ['#be9e6a52', '#765b3948', '#c8a66f38', '#99583e35']);
+  dust.repeat.set(1.25, 1.1);
+  const positions = [];
+  const colors = [];
+  const uv = [];
+  const indices = [];
+  const rows = 34;
+  for (let i = 0; i <= rows; i++) {
+    const z = 12.5 + i * 0.87;
+    const [left, right] = approachEdges(z);
+    const swale = Math.sin(z * 0.67) * 0.38 + Math.sin(z * 1.81) * 0.18;
+    const visible = THREE.MathUtils.smoothstep(z, 12.5, 22.5) * (1 - THREE.MathUtils.smoothstep(z, 37.0, 42.08));
+    for (const [x, opacity] of [[left - 5.9 + swale, 0], [left - 3.25 + swale, 0.52], [left - 0.65, 0.89], [right + 1.5, 0]]) {
+      positions.push(x, -0.035, z);
+      colors.push(1, 1, 1, opacity * visible);
+      uv.push(x / 3.0, z / 3.25);
+    }
+    if (i === 0) continue;
+    for (let n = 0; n < 3; n++) {
+      const a = i * 4 + n;
+      indices.push(a - 4, a, a - 3, a - 3, a, a + 1);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  const ground = mesh(scene, geo, material(0xffffff, { map: dust, transparent: true, vertexColors: true, depthWrite: false }), 0, 0, 0, 1, 1, 1);
+  ground.receiveShadow = true;
+}
+
+function entryFlagstones(scene, renderer) {
+  const slabTexture = speckledStone(renderer, '#868981', ['#393e3860', '#d2c9ae50', '#a0a6943d', '#615f5433', '#d4d6c529']);
+  const rock = material(0xffffff, { map: slabTexture, vertexColors: true });
+  const seams = { positions: [], indices: [] };
+  APPROACH_PROFILE.forEach(([z, left, right], i) => {
+    seams.positions.push(left, -0.018, z, right, -0.018, z);
+    if (i > 0) seams.indices.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
+  });
+  const substrate = new THREE.BufferGeometry();
+  substrate.setAttribute('position', new THREE.Float32BufferAttribute(seams.positions, 3));
+  substrate.setIndex(seams.indices);
+  substrate.computeVertexNormals();
+  mesh(scene, substrate, material(0x4b4b40), 0, 0, 0, 1, 1, 1).receiveShadow = true;
+
+  const positions = [];
+  const colors = [];
+  const uv = [];
+  const indices = [];
+  const slateColor = [0xc5c4b7, 0xb6b7ab, 0xcecbbf, 0xa8aea4, 0xb2b0a3, 0x9fa49b, 0xc1bbae];
+  const random = randomGenerator(1837239);
+  const stopZ = APPROACH_PROFILE.at(-1)[0];
+  let row = 0;
+  for (let z = APPROACH_PROFILE[0][0]; z + 0.20 < stopZ; row++) {
+    const nextZ = Math.min(stopZ, z + 0.94 + random() * 0.56);
+    const [left0, right0] = approachEdges(z);
+    const [left1, right1] = approachEdges(nextZ);
+    let x = Math.floor(Math.min(left0, left1) / 1.7) * 1.7 - 0.67 + (row % 2) * 0.81 - random() * 0.25;
+    const end = Math.max(right0, right1);
+    while (x < end) {
+      const nextX = x + 1.12 + random() * 0.98;
+      const lo0 = Math.max(x, left0) + 0.012;
+      const lo1 = Math.max(x, left1) + 0.012;
+      const hi0 = Math.min(nextX, right0) - 0.013;
+      const hi1 = Math.min(nextX, right1) - 0.013;
+      x = nextX;
+      if (Math.min(hi0 - lo0, hi1 - lo1) < 0.11) continue;
+      const s0 = z + 0.013;
+      const s1 = nextZ - 0.014;
+      const corners = [[lo0, s0], [hi0, s0], [hi1, s1], [lo1, s1]];
+      const edge = corners.flatMap(([cx, cz], j) => {
+        const past = corners[(j + 3) % 4];
+        const next = corners[(j + 1) % 4];
+        return [past, next].map(([tx, tz]) => {
+          const inset = Math.min(0.061, Math.hypot(tx - cx, tz - cz) * 0.34) * (0.50 + random() * 0.60);
+          const scale = inset / Math.hypot(tx - cx, tz - cz);
+          return [cx + (tx - cx) * scale, cz + (tz - cz) * scale];
+        });
+      });
+      const center = [((lo0 + hi0 + lo1 + hi1) / 4), (s0 + s1) * 0.5];
+      const color = new THREE.Color(slateColor[Math.floor(random() * slateColor.length)]);
+      const top = 0.004 + random() * 0.009;
+      const a = positions.length / 3;
+      positions.push(center[0], top, center[1]);
+      colors.push(color.r, color.g, color.b);
+      uv.push(0.5, 0.5);
+      const minX = Math.min(lo0, lo1);
+      const width = Math.max(hi0, hi1) - minX;
+      edge.forEach(([px, pz], i) => {
+        positions.push(px, top - 0.003 - random() * 0.003, pz);
+        colors.push(color.r * 0.94, color.g * 0.94, color.b * 0.94);
+        uv.push((px - minX) / width, (pz - s0) / (s1 - s0));
+        indices.push(a, a + 1 + (i + 1) % edge.length, a + 1 + i);
+      });
+    }
+    z = nextZ;
+  }
+  const flags = new THREE.BufferGeometry();
+  flags.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  flags.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  flags.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  flags.setIndex(indices);
+  flags.computeVertexNormals();
+  const road = mesh(scene, flags, rock, 0, 0, 0, 1, 1, 1);
+  road.name = '산문 돌길';
+  road.receiveShadow = true;
+}
+
 function landscape(scene, renderer) {
-  const random = randomGenerator(1307);
+  const terrainRandom = randomGenerator(1307);
   const groundMap = texture(renderer, 256, 256, (ctx, width, height) => {
     ctx.fillStyle = '#9a8463';
     ctx.fillRect(0, 0, width, height);
     for (let i = 0; i < 5800; i++) {
       const tones = ['#a99b7166', '#715e4971', '#bca77a76', '#6f754f55', '#c6ab7e77'];
       ctx.fillStyle = tones[i % tones.length];
-      ctx.fillRect(random() * width, random() * height, 1 + random() * 7, 1 + random() * 3);
+      ctx.fillRect(terrainRandom() * width, terrainRandom() * height, 1 + terrainRandom() * 7, 1 + terrainRandom() * 3);
     }
   }, 40, 40);
   const floor = mesh(scene, new THREE.PlaneGeometry(150, 150), material(0xffffff, { map: groundMap }), 0, -0.045, 0, 1, 1, 1);
   floor.rotation.x = -Math.PI / 2;
   floor.receiveShadow = true;
-  const courtMap = texture(renderer, 1024, 1024, (ctx, width, height) => {
-    ctx.fillStyle = '#4c4d43';
-    ctx.fillRect(0, 0, width, height);
-    for (let j = 0; j < 7; j++) {
-      for (let i = -1; i < 8; i++) {
-        const step = width / 7;
-        const x = i * step + (j % 2) * step / 2 + 2;
-        const y = j * (height / 7) + 2;
-        const hue = 84 + Math.floor(random() * 45);
-        ctx.fillStyle = `rgb(${hue + 10},${hue + 12},${hue + 12})`;
-        ctx.fillRect(x, y, step - 4, height / 7 - 4);
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(x, y, step - 4, height / 7 - 4);
-        ctx.clip();
-        for (let point = 0; point < 170; point++) {
-          const patch = random() * step * 0.24;
-          ctx.fillStyle = ['#33372b34', '#b1aa9140', '#292f2b14', '#b6b9a93b'][point % 4];
-          ctx.beginPath();
-          ctx.ellipse(x + random() * (step - 5), y + random() * (height / 7 - 5), 1 + patch, 0.6 + random() * patch * 0.49, random() * TAU, 0, TAU);
-          ctx.fill();
-        }
-        ctx.fillStyle = '#dbd7b64e';
-        ctx.fillRect(x, y, step - 4, 1.5);
-        ctx.restore();
-      }
-    }
-  }, 1.32, 3.1);
-  const stonePath = new THREE.BufferGeometry();
-  const zPositions = [4.12, 5.22, 8.63, 12.26, 15.49, GATE_Z + 0.92, GATE_Z + 4.55, GATE_Z + 7.80, GATE_Z + 10.70, GATE_Z + 15.08, GATE_Z + 20.40];
-  const left = [-11.08, -10.48, -10.32, -10.24, -8.68, -7.56, -3.46, -1.74, -1.12, -1.45, -1.5];
-  const right = [11.04, 10.88, 10.75, 10.48, 9.87, 9.43, 8.59, 8.76, 9.0, 9.28, 9.36];
-  const vertices = [];
-  const uv = [];
-  const indices = [];
-  zPositions.forEach((z, i) => {
-    const near = (z - zPositions[0]) / (zPositions.at(-1) - zPositions[0]);
-    vertices.push(left[i], -0.006, z, right[i], -0.006, z);
-    uv.push((left[i] + 11.08) / 22.12, near, (right[i] + 11.08) / 22.12, near);
-    if (i > 0) indices.push(i * 2 - 2, i * 2, i * 2 - 1, i * 2 - 1, i * 2, i * 2 + 1);
-  });
-  stonePath.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
-  stonePath.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-  stonePath.setIndex(indices);
-  stonePath.computeVertexNormals();
-  const court = mesh(scene, stonePath, material(0xffffff, { map: courtMap }), 0, 0, 0, 1, 1, 1);
-  court.receiveShadow = true;
+  dustyVerge(scene, renderer);
+  entryFlagstones(scene, renderer);
 
+  const random = randomGenerator(3212029370);
   const rockColors = [0x7d7e70, 0x8c8e7f, 0x72776b, 0x9c9d88, 0x6c7465];
   const rocks = [];
   const shrubs = [];
@@ -1152,80 +1255,85 @@ function landscape(scene, renderer) {
 }
 
 function mountains(parent) {
-  const far = material(0xa99c8b, { roughness: 1 });
-  const middle = material(0x898d79, { roughness: 1 });
+  const paint = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, vertexColors: true, toneMapped: false, fog: false });
   const ridges = [
-    { z: -72, waves: [0.12, -0.03, 0.10, 0.47, 0.71, 0.43, 0.68, 0.52, 0.30, 0.42, 0.84, 0.69, 0.50, 0.29, 0.20, 0.32, 0.52, 0.32, 0.1], mat: far, height: 29 },
-    { z: -51, waves: [0.18, 0.35, 0.60, 0.51, 0.57, 0.37, 0.32, 0.29, 0.18, 0.08, 0.19, 0.38, 0.43, 0.63, 0.68, 0.52, 0.39, 0.42, 0.51], mat: middle, height: 20 }
+    { z: -92, height: 23, tone: 0xa49c8e, waves: [0.25, 0.48, 0.55, 0.44, 0.57, 0.76, 0.70, 0.46, 0.34, 0.22, 0.25, 0.39, 0.49, 0.61, 0.65, 0.43, 0.41, 0.48, 0.22] },
+    { z: -68, height: 17, tone: 0x969084, waves: [0.45, 0.62, 0.46, 0.60, 0.70, 0.61, 0.45, 0.31, 0.22, 0.15, 0.22, 0.49, 0.55, 0.45, 0.62, 0.68, 0.39, 0.32, 0.40] },
+    { z: -54, height: 12, tone: 0x848274, waves: [0.26, 0.45, 0.36, 0.53, 0.57, 0.49, 0.30, 0.22, 0.21, 0.17, 0.24, 0.25, 0.37, 0.56, 0.46, 0.34, 0.32, 0.37, 0.29] },
   ];
-  for (const { z, waves, mat, height } of ridges) {
-    const outline = new THREE.CatmullRomCurve3(waves.map((wave, i) => new THREE.Vector3((i - 9) * 8.5, 3.2 + wave * height, z)));
+  const slopes = [[22, 0.02], [16, 0.23], [10, 0.47], [6, 0.68], [2, 0.87], [0, 1], [-10, 0.67], [-18, 0.13]];
+  for (const { z, waves, tone, height } of ridges) {
+    const outline = new THREE.CatmullRomCurve3(waves.map((wave, i) => new THREE.Vector3((i - 9) * 10.7, 2.2 + wave * height, z)));
     const vertices = [];
     const indices = [];
-    for (let i = 0; i <= 96; i++) {
-      const p = outline.getPoint(i / 96);
-      const run = Math.sin(i * 0.22 + z) * 7;
-      vertices.push(p.x, -0.3, p.z + 21 + run, p.x, p.y, p.z, p.x, -0.5, p.z - 17);
-      if (i) {
-        const a = i * 3;
-        indices.push(a - 3, a, a + 1, a - 3, a + 1, a - 2, a - 2, a + 1, a + 2, a - 2, a + 2, a - 1);
-      }
+    const colors = [];
+    const ink = new THREE.Color(tone);
+    for (let i = 0; i <= 135; i++) {
+      const p = outline.getPoint(i / 135);
+      const run = Math.sin(i * 0.12 + z * 0.19) * 2.65 + Math.sin(i * 0.23) * 1.30;
+      slopes.forEach(([depth, lift], j) => {
+        const cut = (Math.sin(i * 0.28 + j * 0.54) + Math.sin(i * 0.53 - j * 0.35) * 0.52) * (1 - lift) * 0.49;
+        const shade = 0.79 + 0.24 * lift + Math.sin(i * 0.23 + z) * 0.050 + Math.cos(i * 0.41 + j) * 0.027;
+        vertices.push(p.x, p.y * lift + cut, p.z + depth + run * (1 - lift * 0.58));
+        colors.push(ink.r * shade, ink.g * shade, ink.b * shade);
+        if (!(i && j)) return;
+        const a = i * slopes.length + j;
+        indices.push(a - slopes.length - 1, a, a - 1, a - slopes.length - 1, a - slopes.length, a);
+      });
     }
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     geometry.setIndex(indices);
-    geometry.computeVertexNormals();
-    mat.side = THREE.DoubleSide;
-    mesh(parent, geometry, mat, 0, 0, 0, 1, 1, 1);
+    mesh(parent, geometry, paint, 0, 0, 0, 1, 1, 1);
   }
 }
 
 function gateSign(renderer) {
-  return material(0xffffff, { map: texture(renderer, 512, 256, (ctx, width, height) => {
-    ctx.fillStyle = '#24493c';
+  return material(0xffffff, { map: texture(renderer, 512, 160, (ctx, width, height) => {
+    ctx.fillStyle = '#37493c';
     ctx.fillRect(0, 0, width, height);
-    ctx.lineWidth = 8;
-    ctx.strokeStyle = '#b5a170';
-    ctx.strokeRect(14, 14, width - 28, height - 28);
-    ctx.lineWidth = 2;
-    ctx.strokeStyle = '#e4d3a6';
-    ctx.strokeRect(25, 25, width - 50, height - 50);
-    ctx.fillStyle = '#ece0b7';
-    ctx.font = '700 139px "Malgun Gothic", "Noto Serif KR", serif';
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#9d9876';
+    ctx.strokeRect(12, 11, width - 24, height - 22);
+    ctx.fillStyle = '#dccaa3';
+    ctx.font = '800 107px "Malgun Gothic", "Noto Sans KR", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('산 사', width * 0.5, height * 0.51);
+    ctx.fillText('산사', width * 0.5, height * 0.51);
   }) });
 }
 
 function createGate(parent, renderer, mats) {
   const gate = new THREE.Group();
+  gate.name = '산문';
   parent.add(gate);
-  gate.position.z = GATE_Z;
+  gate.position.set(GATE_X, 0, GATE_Z);
   const top = new THREE.Group();
-  top.scale.set(0.62, 0.53, 0.245);
-  top.position.y = 1.72;
+  top.scale.set(0.3144, 0.267, 0.1395);
+  top.position.y = 1.967;
   gate.add(top);
   roof(top, mats, 0);
-  const timber = material(0x583c2b);
-  for (const x of [-6.54, 6.54]) {
-    box(gate, mats.stone, x, 0.18, 0, 1.25, 0.37, 1.3).receiveShadow = true;
-    cylinder(gate, mats.lowerStone, x, 0.41, 0, 0.46, 0.18);
-    cylinder(gate, timber, x, 2.69, 0, 0.32, 4.57).castShadow = true;
-    box(gate, mats.deepRed, x, 4.64, 0, 0.64, 0.47, 0.62);
-    box(gate, mats.green, x, 5.05, 0, 1.31, 0.32, 0.92);
-    box(gate, mats.jade, x, 5.22, 0, 1.56, 0.14, 0.68);
+  const timber = material(0x4b372b);
+  const grain = material(0x5e4936);
+  const apron = material(0x37352d);
+  for (const x of [-GATE_POST_SPAN, GATE_POST_SPAN]) {
+    box(gate, mats.lowerStone, x, 0.032, 0, 0.79, 0.065, 0.78).receiveShadow = true;
+    box(gate, mats.stone, x, 0.15, 0, 0.76, 0.177, 0.76).receiveShadow = true;
+    const post = mesh(gate, new THREE.CylinderGeometry(0.90, 1, 1, 24), timber, x, 1.88, 0, 0.17, 3.29, 0.17);
+    post.castShadow = true;
+    box(gate, grain, x, 3.39, 0, 0.48, 0.15, 0.51);
+    box(gate, timber, x, 3.59, 0, 0.72, 0.17, 0.63);
+    box(gate, grain, x, 3.73, 0, 0.87, 0.10, 0.66);
   }
-  box(gate, mats.deepRed, 0, 4.92, 0, 14.62, 0.30, 0.59);
-  box(gate, mats.green, 0, 5.31, 0, 15.31, 0.44, 0.63);
-  for (let i = -4; i <= 4; i++) box(gate, mats.pattern, i * 1.61, 5.30, 0.33, 1.6, 0.33, 0.026);
-  box(gate, mats.deepRed, 0, 5.59, 0, 15.98, 0.11, 0.75);
-  box(gate, mats.ceiling, 0, 5.45, 0, 15.84, 0.14, 4.17);
+  box(gate, timber, 0, 3.52, 0, 6.55, 0.30, 0.68);
+  box(gate, grain, 0, 3.715, 0, 7.27, 0.11, 0.64);
+  box(gate, apron, 0, 3.824, 0, 7.86, 0.10, 2.39);
   const gateRafters = [];
-  for (let i = -26; i <= 26; i++) gateRafters.push([i * 0.30, 5.36, 0, 0.098, 0.14, 4.35]);
-  batch(gate, boxGeometry, mats.red, gateRafters);
-  box(gate, mats.dark, 0, 4.73, 0.37, 2.14, 0.93, 0.18);
-  box(gate, gateSign(renderer), 0, 4.73, 0.478, 1.99, 0.80, 0.043);
+  for (let i = -16; i <= 16; i++) gateRafters.push([i * 0.233, 3.754, 0, 0.054, 0.072, 2.43]);
+  batch(gate, boxGeometry, grain, gateRafters);
+  box(gate, timber, 0, 3.24, 0.348, 2.18, 0.71, 0.09);
+  box(gate, gateSign(renderer), 0, 3.24, 0.397, 2.10, 0.65, 0.024);
 }
 
 function speckledStone(renderer, base, flecks) {
@@ -1302,15 +1410,16 @@ function pagoda(parent, mats, renderer) {
   const grey = material(0xcdcdc1, { map: patina });
   const moss = material(0x929789, { map: patina });
   const pale = material(0xebeadb, { map: patina });
-  box(tower, grey, 0, 0.075, 0, 4.68, 0.15, 4.68).receiveShadow = true;
-  box(tower, pale, 0, 0.237, 0, 4.39, 0.19, 4.39).castShadow = true;
-  box(tower, grey, 0, 0.425, 0, 3.92, 0.195, 3.92);
-  box(tower, moss, 0, 0.681, 0, 3.37, 0.32, 3.37);
-  box(tower, pale, 0, 0.858, 0, 3.69, 0.10, 3.69);
+  box(tower, grey, 0, 0.108, 0, 4.68, 0.216, 4.68).receiveShadow = true;
+  box(tower, pale, 0, 0.248, 0, 4.48, 0.064, 4.48).castShadow = true;
+  box(tower, grey, 0, 0.557, 0, 3.98, 0.554, 3.98);
+  box(tower, pale, 0, 0.882, 0, 4.11, 0.096, 4.11);
+  box(tower, moss, 0, 1.329, 0, 3.37, 0.798, 3.37);
+  box(tower, pale, 0, 1.767, 0, 3.69, 0.086, 3.69);
   const lotusProfile = [];
   for (let i = -3; i <= 3; i++) {
     const x = i * 0.099;
-    lotusProfile.push([x, 0.68 + Math.cos(i * 0.36) * 0.036, 0.015, 0.058, 0.082, 0.014, 0, -i * 0.22]);
+    lotusProfile.push([x, 1.30 + Math.cos(i * 0.36) * 0.036, 0.015, 0.058, 0.082, 0.014, 0, -i * 0.22]);
   }
   for (let facing = 0; facing < 4; facing++) {
     const relief = new THREE.Group();
@@ -1319,24 +1428,26 @@ function pagoda(parent, mats, renderer) {
     relief.rotation.y = angle;
     tower.add(relief);
     batch(relief, roundGeometry, grey, lotusProfile);
-    box(relief, grey, 0, 0.601, 0.023, 0.69, 0.029, 0.032);
+    box(relief, grey, 0, 1.221, 0.023, 0.69, 0.029, 0.032);
   }
-  const tiers = [[0.91, 0.97, 2.63], [2.09, 0.57, 2.09], [2.90, 0.50, 1.56]];
+  const tiers = [[1.81, 3.13, 3.7, 0.68], [3.81, 4.52, 2.90, 0.61], [5.13, 5.70, 2.20, 0.52]];
   const topGeometry = new THREE.CylinderGeometry(Math.SQRT1_2 * 0.45, Math.SQRT1_2, 1, 4);
-  for (const [low, tall, width] of tiers) {
-    box(tower, grey, 0, low + tall * 0.5, 0, width * 0.52, tall, width * 0.52).castShadow = true;
+  for (const [low, shoulder, width, rise] of tiers) {
+    const tall = shoulder - low;
+    box(tower, grey, 0, low + tall * 0.5, 0, width * 0.575, tall, width * 0.575).castShadow = true;
     for (const side of [-1, 1]) {
-      for (const z of [-1, 1]) box(tower, pale, side * width * 0.244, low + tall * 0.5, z * width * 0.244, 0.063, tall, 0.063);
+      for (const z of [-1, 1]) box(tower, pale, side * width * 0.279, low + tall * 0.5, z * width * 0.279, 0.064, tall, 0.064);
     }
-    box(tower, moss, 0, low + tall, 0, width * 0.91, 0.125, width * 0.91);
-    box(tower, pale, 0, low + tall + 0.12, 0, width, 0.114, width);
-    const roofFace = mesh(tower, topGeometry, grey, 0, low + tall + 0.25, 0, width, 0.22, width);
+    box(tower, moss, 0, shoulder + 0.052, 0, width * 0.91, 0.104, width * 0.91);
+    box(tower, pale, 0, shoulder + 0.142, 0, width, 0.076, width);
+    const roofFace = mesh(tower, topGeometry, grey, 0, shoulder + 0.18 + (rise - 0.18) * 0.5, 0, width, rise - 0.18, width);
     roofFace.rotation.y = Math.PI / 4;
     roofFace.receiveShadow = true;
   }
-  cylinder(tower, moss, 0, 3.79, 0, 0.28, 0.19);
-  sphere(tower, pale, 0, 3.95, 0, 0.20, 0.19, 0.20);
-  sphere(tower, mats.lowerStone, 0, 4.17, 0, 0.11, 0.20, 0.11);
+  cylinder(tower, moss, 0, 6.28, 0, 0.30, 0.17);
+  sphere(tower, pale, 0, 6.54, 0, 0.19, 0.202, 0.19);
+  sphere(tower, grey, 0, 6.80, 0, 0.128, 0.15, 0.128);
+  sphere(tower, mats.lowerStone, 0, 7.026, 0, 0.09, 0.144, 0.09);
   return tower;
 }
 
@@ -1543,8 +1654,7 @@ function autumnMaples(parent) {
   const leaves = [];
   const tuft = [];
   const placements = [
-    [-10.9, 27.2, 7.2, 0xb23224], [13.2, 23.0, 7.7, 0xe39724], [-17.9, 22.68, 6.1, 0xbe4b24],
-    [-12.8, 4.5, 5.9, 0xd4a050], [13.1, 11.7, 6.8, 0xbb673e], [-13.7, 2.0, 7.1, 0x987c48],
+    [13.2, 23.0, 7.7, 0xe39724], [-17.9, 22.68, 6.1, 0xbe4b24], [-13.7, 2.0, 7.1, 0x987c48],
     [16.6, 4.9, 6.8, 0x9d7749], [-17.2, 18.9, 6.4, 0xca9148], [17.1, 30.4, 8.2, 0xb36d44],
     [-13.8, -29.6, 7.9, 0xbd432b], [6.9, -30.4, 7.7, 0xb7482d], [10.7, -34.8, 9.2, 0xbc6936]
   ];
@@ -1580,6 +1690,19 @@ function autumnMaples(parent) {
   }
   batch(parent, lowSphere, leafMaterial, leaves, true);
   batch(parent, new THREE.ConeGeometry(1, 1, 4), material(0xffffff), tuft);
+}
+
+function entryFoliage(parent) {
+  const trees = [
+    { x: -13.6, z: 5.15, height: 9.25, spread: 3.63, lean: { x: -0.70, z: -0.24 }, palette: 'scarlet', density: 1.18 },
+    { x: -20.5, z: 6.15, height: 8.3, spread: 3.91, lean: { x: 0.24, z: 0.56 }, palette: 'ochre', density: 1.20 },
+    { x: -19.4, z: -1.20, height: 9.8, spread: 4.26, lean: { x: 0.70, z: -0.35 }, palette: 'amber', density: 1.01 },
+    { x: -14.6, z: -2.70, height: 8.75, spread: 3.45, lean: { x: -0.25, z: -0.33 }, palette: 'scarlet', density: 1.10 },
+    { x: -9.65, z: 4.95, height: 7.30, spread: 3.14, lean: { x: 0.38, z: -0.33 }, palette: 'amber', density: 0.96 },
+    { x: 12.00, z: 10.40, height: 8.35, spread: 3.52, lean: { x: 0.33, z: -0.42 }, palette: 'pale', density: 1.12 },
+    { x: 16.45, z: 7.15, height: 8.90, spread: 3.34, lean: { x: -0.36, z: -0.46 }, palette: 'gold', density: 1.02 },
+  ];
+  parent.add(buildAutumnFoliage(THREE, trees, { seed: 782665 }));
 }
 
 function coffeePalette() {
@@ -2307,16 +2430,18 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xe2dfbd);
+  scene.background = new THREE.Color(0x8caac0);
   scene.fog = new THREE.FogExp2(0xd8ddcb, 0.012);
-  scene.add(gradientSky(renderer));
+  const sky = gradientSky(renderer);
+  scene.add(sky);
   scene.add(new THREE.HemisphereLight(0xe1ecf0, 0x89806a, 2.13));
   const sunlight = new THREE.DirectionalLight(0xffe2b6, 2.08);
   sunlight.position.set(-17, 27, 16);
   sunlight.target.position.set(0, 0, -2);
   scene.add(sunlight, sunlight.target);
   sunlight.castShadow = true;
-  sunlight.shadow.mapSize.set(1024, 1024);
+  const shadowSize = (window.innerWidth || canvas.clientWidth) >= 900 ? 1536 : 1024;
+  sunlight.shadow.mapSize.set(shadowSize, shadowSize);
   Object.assign(sunlight.shadow.camera, { left: -27, right: 27, top: 27, bottom: -24, near: 0.5, far: 75 });
   sunlight.shadow.bias = -0.0004;
   sunlight.shadow.normalBias = 0.025;
@@ -2338,6 +2463,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const tower = pagoda(outdoors, mats, renderer);
   const bell = bellPavilion(outdoors, renderer);
   sidePavilion(outdoors, mats);
+  entryFoliage(outdoors);
   autumnMaples(outdoors);
   const { waterMap, cafe, works } = createGardens(outdoors, renderer, mats);
   let disposed = false;
@@ -2473,12 +2599,20 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     }
 
     const follow = first ? 1 : 1 - Math.exp(-5.5 * dt);
+    const entranceDistance = Math.hypot(player.x - ENTRY.x, player.z - ENTRY.z);
+    const entranceFocus = exterior ? 1 - THREE.MathUtils.smoothstep(entranceDistance, 1.5, 8.9) : 0;
+    const fov = THREE.MathUtils.lerp(camera.aspect < 1 ? 62 : 53, 64, entranceFocus);
+    if (camera.fov !== fov) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
     const cafeDistance = Math.hypot(player.x - CAFE_PICKUP.x, player.z - CAFE_PICKUP.z);
     const cafeFocus = 1 - THREE.MathUtils.smoothstep(cafeDistance, 2.4, 5.2);
     const supplyDistance = Math.min(Math.hypot(player.x - WORK_HAT.x, player.z - WORK_HAT.z), Math.hypot(player.x - WORK_PICKUP.x, player.z - WORK_PICKUP.z));
     const supplyFocus = 1 - THREE.MathUtils.smoothstep(supplyDistance, 1.25, 5.0);
-    const framingYaw = yaw + 1.36 * supplyFocus;
-    const framedDistance = distance * (1 - 0.29 * cafeFocus - 0.22 * supplyFocus);
+    const framingYaw = yaw + 1.36 * supplyFocus + 0.108 * entranceFocus;
+    const framedElevation = elevation + 0.010 * entranceFocus;
+    const framedDistance = distance * (1 - 0.29 * cafeFocus - 0.22 * supplyFocus - 0.365 * entranceFocus);
     const leadDistance = Math.min(3.35, framedDistance * (exterior ? 0.224 : 0.31));
     const nearAltar = clamp((player.z + 5) / 6, 0.0, 1);
     const lead = leadDistance * (0.45 + nearAltar * 0.55);
@@ -2486,14 +2620,15 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     target.lerp(desired, follow);
     const portraitScale = camera.aspect < 1 ? 0.83 : 1;
     const adjustedDistance = framedDistance * portraitScale;
-    const horizontal = Math.cos(elevation) * adjustedDistance;
-    desired.set(target.x + Math.sin(framingYaw) * horizontal, target.y + Math.sin(elevation) * adjustedDistance, target.z + Math.cos(framingYaw) * horizontal);
+    const horizontal = Math.cos(framedElevation) * adjustedDistance;
+    desired.set(target.x + Math.sin(framingYaw) * horizontal, target.y + Math.sin(framedElevation) * adjustedDistance, target.z + Math.cos(framingYaw) * horizontal);
     if (supplyFocus > 0 && player.z < -13.28 && Math.abs(desired.x) < 12.8) desired.z = Math.min(desired.z, -13.28);
     if (desired.y > 5.95 && desired.z < 4.46 && desired.z > -13.5 && Math.abs(desired.x) < 13.2) desired.y = 5.95;
     desired.z = Math.max(exterior ? -38 : -10.2, desired.z);
     viewPosition.lerp(desired, follow);
     camera.position.copy(viewPosition);
     camera.lookAt(target);
+    sky.position.copy(camera.position);
     viewYaw = Math.atan2(viewPosition.x - target.x, viewPosition.z - target.z);
     first = false;
     renderer.render(scene, camera);
@@ -2659,6 +2794,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     },
     resetCamera,
     floorHeight,
+    gatePosition: { x: GATE_X, z: GATE_Z },
     destinations: DESTINATIONS,
     pagoda: PAGODA,
     pagodaApproach: PAGODA_APPROACH,
@@ -2689,28 +2825,31 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       return canvas.toDataURL('image/png');
     },
     captureMap() {
-      const bounds = { minX: -31.5, maxX: 29, minZ: -39, maxZ: 36.8 };
-      const wide = (bounds.maxX - bounds.minX) * 0.5;
-      const tall = (bounds.maxZ - bounds.minZ) * 0.5;
-      const center = (bounds.minZ + bounds.maxZ) * 0.5;
-      const mapCamera = new THREE.OrthographicCamera(-wide, wide, tall, -tall, 0.1, 145);
-      mapCamera.position.set(0, 65, center);
-      mapCamera.up.set(0, 0, -1);
+      const size = 38;
+      const center = -10;
+      const mapCamera = new THREE.OrthographicCamera(-size, size, size, -size, 0.1, 260);
+      mapCamera.position.set(36, 117, center + 145);
       mapCamera.lookAt(0, 0, center);
+      mapCamera.updateMatrixWorld();
+      const mapPoint = new THREE.Vector3();
+      const project = ({ x, z, y = floorHeight(x, z) }) => {
+        mapPoint.set(x, y, z).project(mapCamera);
+        return { left: 50 * (1 + mapPoint.x), top: 50 * (1 - mapPoint.y) };
+      };
       const fog = scene.fog;
-      const localVisible = local.root.visible;
-      const activePeers = [...others.values()];
+      const pixelRatio = renderer.getPixelRatio();
+      const visibility = [local, ...others.values()].map(({ root }) => [root, root.visible]);
       try {
         scene.fog = null;
-        local.root.visible = false;
-        for (const peer of activePeers) peer.root.visible = false;
-        renderer.setSize(700, 700, false);
+        for (const [root] of visibility) root.visible = false;
+        renderer.setPixelRatio(1);
+        renderer.setSize(1024, 1024, false);
         renderer.render(scene, mapCamera);
-        return { url: canvas.toDataURL('image/jpeg', 0.86), ...bounds };
+        return { url: canvas.toDataURL('image/jpeg', 0.89), project };
       } finally {
         scene.fog = fog;
-        local.root.visible = localVisible;
-        for (const peer of activePeers) peer.root.visible = true;
+        for (const [root, visible] of visibility) root.visible = visible;
+        renderer.setPixelRatio(pixelRatio);
         renderer.setSize(width || canvas.clientWidth || 1, height || canvas.clientHeight || 1, false);
         renderer.render(scene, camera);
       }

@@ -46,17 +46,17 @@ const MOKTAK_HITS = [
 ];
 const prayerTimeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul', hourCycle: 'h23' });
 const points = [
-  { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25 },
-  { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0 },
-  { id: 'hall', name: '청연당', top: 35, left: 52, x: 0, z: 2.8 },
-  { id: 'trail', name: '숲길', top: 50, left: 22, x: -9, z: -5 },
-  { id: 'pond', name: '연못 쉼터', top: 12, left: 71, x: 10, z: -8 },
-  { id: 'river', name: '강변 산책로', top: 8, left: 25, x: -12, z: -10 },
-  { id: 'bamboo', name: '대나무 숲', top: 29, left: 23, x: -12, z: -7 },
-  { id: 'persimmon', name: '곶감 덕장', top: 43, left: 80, x: 13, z: -3 },
-  { id: 'bell', name: '범종', top: 68, left: 52, x: 7, z: 4 },
-  { id: 'pagoda', name: '탑돌이', top: 72, left: 20, x: -7, z: 3 },
-  { id: 'works', name: '공사 현장', top: 24, left: 79, x: 13, z: -7 },
+  { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25, hit: [16, 13] },
+  { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0, hit: [15, 13] },
+  { id: 'hall', name: '청연당', top: 35, left: 52, x: 0, z: 2.8, hit: [13.5, 11.3] },
+  { id: 'trail', name: '숲길', top: 50, left: 22, x: -9, z: -5, hit: [16, 12] },
+  { id: 'pond', name: '연못 쉼터', top: 12, left: 71, x: 10, z: -8, hit: [16, 14] },
+  { id: 'river', name: '강변 산책로', top: 8, left: 25, x: -12, z: -10, hit: [11, 10] },
+  { id: 'bamboo', name: '대나무 숲', top: 29, left: 23, x: -12, z: -7, hit: [15, 15] },
+  { id: 'persimmon', name: '곶감 덕장', top: 43, left: 80, x: 13, z: -3, hit: [8, 8] },
+  { id: 'bell', name: '범종', top: 68, left: 52, x: 7, z: 4, hit: [9, 13] },
+  { id: 'pagoda', name: '탑돌이', top: 72, left: 20, x: -7, z: 3, hit: [15, 15] },
+  { id: 'works', name: '공사 현장', top: 24, left: 79, x: 13, z: -7, hit: [17, 13] },
 ];
 
 function savedSettings() {
@@ -84,6 +84,7 @@ const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null, bo
 let instance = Math.max(0, Math.min(CHANNEL_COUNT - 1, Number.parseInt(query.get('instance'), 10) || 0));
 const region = regions.includes(query.get('region')) ? query.get('region') : 'apac';
 let world;
+let updateMapDot;
 let peerList = [];
 let occupancy = [];
 let presence;
@@ -644,8 +645,11 @@ function stopChant() {
 }
 
 function showPanel(title, html) {
-  panel.classList.toggle('map-panel', title === '산사 둘러보기');
+  const mapPanel = title === '산사 둘러보기';
+  if (!mapPanel) updateMapDot = undefined;
+  panel.classList.toggle('map-panel', mapPanel);
   byId('panel-title').textContent = title;
+  byId('panel-close').setAttribute('aria-label', mapPanel ? '지도 닫기' : '닫기');
   panelContent.innerHTML = html;
   if (!panel.open) panel.showModal();
   byId('panel-close').focus();
@@ -653,17 +657,41 @@ function showPanel(title, html) {
 
 function showMap() {
   const map = world.captureMap?.();
-  const photo = map ? `<img class="map-image" src="${map.url}" alt="" draggable="false">` : '';
-  const position = ({ x, z, top, left }) => map ? {
-    top: 100 * (z - map.minZ) / (map.maxZ - map.minZ),
-    left: 100 * (x - map.minX) / (map.maxX - map.minX),
-  } : { top, left };
+  const trail = point('trail');
+  const landmarks = {
+    entrance: { ...(world.gatePosition ?? point('entrance')), y: .4 },
+    hall: { ...world.hallEntrance, y: 1.5 },
+    trail: { ...trail, z: trail.z + 4.1 },
+    pond: { x: 17.65, z: -12.75, y: .02 },
+    river: { x: -24.54, z: -18.5, y: .02 },
+    bell: { ...BELL_CENTER, y: 1.5 },
+    pagoda: { ...PAGODA, y: 1.1 },
+  };
   const markers = points.map((item) => {
-    const { top, left } = position(point(item.id));
-    return `<button type="button" data-place="${item.id}" aria-label="${item.name}" style="top:${top}%;left:${left}%" ${near?.id === item.id ? 'class="current" aria-current="location"' : ''}><span>${item.name}</span></button>`;
+    const { top, left } = map ? map.project(landmarks[item.id] ?? point(item.id)) : item;
+    const [width, height] = item.hit;
+    return `<button type="button" data-place="${item.id}" aria-label="${item.name}" style="top:${top}%;left:${left}%;--pin-width:${width}%;--pin-height:${height}%">${map ? '' : item.name}</button>`;
   }).join('');
-  const current = position({ ...player, ...(!map && { top: 88, left: 49 }) });
-  showPanel('산사 둘러보기', `<div class="map-board${map ? ' photomap' : ''}" aria-label="산사 지도">${photo}${markers}<span class="map-position" role="img" aria-label="내 위치" style="top:${current.top}%;left:${current.left}%"></span></div>`);
+  showPanel('산사 둘러보기', `<div class="map-board${map ? ' photomap' : ''}" role="group" aria-label="산사 지도">${map ? '<img class="map-image" alt="" draggable="false">' : ''}${markers}<span class="map-position" role="img" aria-label="내 위치"></span></div>`);
+  const board = panelContent.querySelector('.map-board');
+  const dot = board.querySelector('.map-position');
+  if (map) {
+    const image = board.querySelector('img');
+    image.addEventListener('load', () => board.classList.add('map-ready'), { once: true });
+    image.addEventListener('error', () => {
+      if (!board.isConnected) return;
+      panel.close();
+      status('지도를 불러오지 못했어요. 다시 열어 주세요.');
+    }, { once: true });
+    image.src = map.url;
+  }
+  updateMapDot = () => {
+    const { top, left } = map ? map.project(player) : points[0];
+    dot.hidden = top < 0 || top > 100 || left < 0 || left > 100;
+    dot.style.top = `${top}%`;
+    dot.style.left = `${left}%`;
+  };
+  updateMapDot();
   for (const button of panelContent.querySelectorAll('[data-place]')) button.addEventListener('click', () => {
     panel.close();
     if (button.dataset.place === 'pagoda') startPagoda(true);
@@ -1189,6 +1217,7 @@ function animate(now) {
     const worldDt = Math.min(.07, (now - (lastWorldFrame || now)) / 1000);
     world.update(worldDt, player, peerList);
     updateLabels();
+    if (panel.open) updateMapDot?.();
     lastWorldFrame = now;
   }
   nearbyPlace();
@@ -1375,6 +1404,7 @@ byId('practice-close').onclick = closePractice;
 byId('practice-auto').onclick = () => setMoktakAuto(!moktakAuto);
 byId('panel-close').onclick = () => panel.close();
 panel.addEventListener('click', (event) => { if (event.target === panel) panel.close(); });
+panel.addEventListener('close', () => { updateMapDot = undefined; });
 byId('exit').onclick = leave;
 byId('support').onclick = () => showPanel('공양미 보태기', '<p>원본 산사의 후원 메뉴는 공식 사이트에서 확인할 수 있어요.</p><p><a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사 열기 ↗</a></p>');
 byId('loading-practice').onclick = () => {
