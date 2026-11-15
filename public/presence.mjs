@@ -1,7 +1,7 @@
 const UPDATE_INTERVAL = 90;
 const resume = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork }) {
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork, onIncense }) {
   const query = new URLSearchParams({ id, resume });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
@@ -94,6 +94,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   });
   stream.addEventListener('cafe', ({ data }) => { onCafe?.(JSON.parse(data)); });
   stream.addEventListener('work', ({ data }) => { onWork?.(JSON.parse(data)); });
+  stream.addEventListener('incense', ({ data }) => { onIncense?.(JSON.parse(data)); });
   stream.addEventListener('capacity', ({ data }) => {
     stream.close();
     onOccupancy?.([{ room, region, instance, count: JSON.parse(data).limit }]);
@@ -106,6 +107,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     onOccupancy?.([]);
     onCafe?.(undefined);
     onWork?.(undefined);
+    onIncense?.(undefined);
     setStatus('offline');
   });
 
@@ -120,6 +122,7 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
     },
     coffee(action, kind) { return command('cafe', { action, kind }, onCafe, 'coffee'); },
     work(action) { return command('work', { action }, onWork); },
+    incense(action) { return command('incense', { action }); },
     close() {
       if (closed) return;
       closed = true;

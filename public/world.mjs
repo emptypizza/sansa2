@@ -1,9 +1,11 @@
 import * as THREE from 'three';
-import { CUSHION_COLUMNS, CUSHION_ROWS, CUSHIONS } from './hall-layout.mjs';
+import { BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CUSHION_COLUMNS, CUSHION_ROWS, CUSHIONS, INCENSE_APPROACH, INCENSE_EXIT, INCENSE_SEQUENCE_DURATION, INCENSE_BURN_DURATION } from './hall-layout.mjs';
 import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 
 const TAU = Math.PI * 2;
-const BOW_SECONDS = 2.6;
+const BOW_PREPARE_END = 550 / BOW_ACTION_DURATION;
+const BOW_DESCENT_END = 2250 / BOW_ACTION_DURATION;
+const BOW_HOLD_END = 2900 / BOW_ACTION_DURATION;
 const TORSO_PIVOT = 0.43;
 const RED = 0x873d30;
 const GREEN = 0x386254;
@@ -377,10 +379,14 @@ function createHall(scene, renderer) {
     wood: material(0xffffff, { map: wood, roughness: 0.9 }), pattern: material(0xe7dbac, { map: ornament, side: THREE.DoubleSide }),
     ceiling: material(0x403b30), panel: material(0x79533d)
   };
+  const walnutFloor = material(0x8c7669, { map: wood, roughness: 0.94 });
+  const walnut = material(0x553e31);
+  const ceiling = material(0x393029);
+  const plaster = material(0xc2b9a5);
   const centerZ = -4.3;
   box(temple, mats.lowerStone, 0, 0.13, centerZ, 24.2, 0.36, 17.45).receiveShadow = true;
   box(temple, mats.stone, 0, 0.28, centerZ, 23.8, 0.16, 17.15).receiveShadow = true;
-  box(temple, mats.wood, 0, 0.38, centerZ, 23.6, 0.13, 16.93).receiveShadow = true;
+  box(temple, walnutFloor, 0, 0.38, centerZ, 23.6, 0.13, 16.93).receiveShadow = true;
   box(temple, mats.stone, 0, 0.11, 4.61, 24.0, 0.24, 0.6).receiveShadow = true;
   box(temple, mats.lowerStone, 0, 0.04, 5.01, 24.2, 0.12, 0.32).receiveShadow = true;
   box(temple, mats.deepRed, 0, 0.29, 4.18, 23.6, 0.16, 0.13);
@@ -389,8 +395,10 @@ function createHall(scene, renderer) {
     ...cols.map(x => [x, 3.8]), ...cols.map(x => [x, -11.19]),
     ...[-7.45, -3.72, 0.02].flatMap(z => [[-11.1, z], [11.1, z]])
   ];
-  const columns = batch(temple, new THREE.CylinderGeometry(0.86, 1, 1, 20), mats.red, columnLocations.map(([x, z]) => [x, 3.13, z, 0.29, 5.25, 0.29]), true);
-  columns.receiveShadow = true;
+  const columnGeometry = new THREE.CylinderGeometry(0.86, 1, 1, 20);
+  const columnTransforms = columnLocations.map(([x, z]) => [x, 3.13, z, 0.29, 5.25, 0.29]);
+  batch(temple, columnGeometry, mats.red, columnTransforms.filter(row => row[2] === 3.8), true);
+  batch(temple, columnGeometry, walnut, columnTransforms.filter(row => row[2] !== 3.8), true);
   const brackets = [];
   const cores = [];
   for (const [x, z] of columnLocations) {
@@ -426,26 +434,29 @@ function createHall(scene, renderer) {
       const panel = box(temple, mats.pattern, x, 6.43, z, 1.76, 0.35, 0.53);
       panel.rotation.y = Math.PI / 2;
     }
+    box(temple, plaster, x, 4.56, -3.72, 0.15, 2.34, 14.85).receiveShadow = true;
+    box(temple, walnut, x, 3.35, -3.72, 0.23, 0.16, 14.95);
+    box(temple, walnut, x, 0.56, -3.72, 0.22, 0.14, 14.95);
   }
-  box(temple, mats.ceiling, 0, 6.97, -3.8, 24.1, 0.16, 16.55);
+  box(temple, ceiling, 0, 6.97, -3.8, 24.1, 0.16, 16.55);
   const rafters = [];
   const tips = [];
   for (let x = -12.5; x <= 12.5; x += 0.31) {
     rafters.push([x, 6.87, -4.1, 0.135, 0.15, 17.7]);
     tips.push([x, 6.88, 4.77, 0.115, 0.09, 0.1], [x, 6.88, -13.0, 0.115, 0.09, 0.1]);
   }
-  batch(temple, boxGeometry, mats.red, rafters);
+  batch(temple, boxGeometry, walnut, rafters);
   batch(temple, boxGeometry, mats.ivory, tips);
   roof(temple, mats, centerZ);
   for (const z of [-9.8, -5.6, -1.45, 2.55]) {
-    box(temple, mats.deepRed, 0, 6.73, z, 22.6, 0.22, 0.24);
-    box(temple, mats.green, 0, 6.56, z, 22.55, 0.15, 0.55);
+    box(temple, walnut, 0, 6.73, z, 22.6, 0.22, 0.24);
+    box(temple, ceiling, 0, 6.56, z, 22.55, 0.15, 0.55);
   }
   for (const x of [-10.25, -8.35, -6.4, -4.5, 4.5, 6.4, 8.35, 10.25]) {
     lattice(temple, mats, x, -11.17);
   }
-  hallFacade(temple, mats, renderer);
-  return { temple, mats };
+  const mural = hallFacade(temple, mats, renderer);
+  return { temple, mats, mural };
 }
 
 function hallFacade(temple, mats, renderer) {
@@ -480,8 +491,9 @@ function hallFacade(temple, mats, renderer) {
   batch(temple, boxGeometry, shade, panels);
   batch(temple, boxGeometry, mats.deepRed, bars);
   batch(temple, boxGeometry, timber, borders);
-  box(temple, mats.dark, 0, 3.27, -10.73, 6.86, 5.47, 0.18);
-  box(temple, backing, 0, 3.27, -10.626, 6.53, 5.21, 0.035);
+  box(temple, mats.dark, 0, 3.48, -10.73, 14.62, 6.19, 0.18);
+  box(temple, backing, 0, 3.48, -10.626, 14.4, 6.0, 0.035);
+  return backing;
 }
 
 function lattice(parent, mats, x, z) {
@@ -510,6 +522,10 @@ function cushionGeometry() {
 }
 
 const HALL_ENTRANCE = { x: 0, z: 4.98 };
+const INCENSE_STAND_Z = -4.8;
+const INCENSE_BOWL = { x: 0.23, y: 0.715, z: INCENSE_STAND_Z + 0.2065 };
+const INCENSE_DISPLAY_LIMIT = Math.ceil(INCENSE_BURN_DURATION / INCENSE_SEQUENCE_DURATION);
+const OFFERTORY = { x: 2.65, z: -6.88 };
 const CAFE_ORIGIN = { x: 14.55, z: 13.86, yaw: -0.26 };
 const CAFE_DECK_HEIGHT = 0.30;
 const CAFE_PICKUP = { x: 14.03, z: 15.82, angle: Math.PI - 0.26 };
@@ -580,6 +596,7 @@ function isWalkable(x, z, bounds) {
   if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ) return false;
   if (withinRect(x, z, PAGODA.x - 1.85, PAGODA.x + 1.85, PAGODA.z - 1.85, PAGODA.z + 1.85)) return false;
   if (withinRect(x, z, -4.19, 4.19, -10.08, -6.95)) return false;
+  if (withinRect(x, z, -1.27, 1.27, INCENSE_STAND_Z - 0.41, INCENSE_STAND_Z + 0.40)) return false;
   if (withinRect(Math.abs(x), z, 3.67, 11.10, 3.48, 4.19)) return false;
   if (withinRect(Math.abs(x), z, 3.51, 11.37, -11.49, -10.85)) return false;
   if (withinRect(x, z, 12.38, 16.58, 13.87, 15.16)) return false;
@@ -707,14 +724,14 @@ function createCushions(temple) {
   const random = randomGenerator(554);
   const cushions = [];
   const seams = [];
-  const colors = [0xaa7548, 0xbc915a, 0xa56c43, 0xb4854c, 0xb89059, 0x9c653e];
+  const colors = [0x87877b, 0x7b7b6f, 0x828377, 0x74776c, 0x898b7f, 0x797d72];
   for (const { x, z } of CUSHIONS) {
     const tilt = (random() - 0.5) * 0.025;
     cushions.push([x, 0.535, z, 1.28, 0.19, 0.99, tilt, 0, colors[Math.floor(random() * colors.length)]]);
     seams.push([x, 0.495, z, 1.29, 0.035, 1.0, tilt]);
   }
   batch(temple, cushionGeometry(), material(0xffffff), cushions, true);
-  batch(temple, cushionGeometry(), material(0x795536), seams);
+  batch(temple, cushionGeometry(), material(0x585b50), seams);
 }
 
 function createAltar(temple, mats) {
@@ -820,6 +837,128 @@ function createAltar(temple, mats) {
     }
   }
   return { plinth, statue, companions };
+}
+
+function incensePalette() {
+  return {
+    bamboo: material(0xa58059), coating: material(0x5f5141), ash: material(0xa5a198),
+    ember: material(0xef8a44, { emissive: 0xe36427, emissiveIntensity: 1.85 }),
+  };
+}
+
+function incenseStick(parent, mats) {
+  const stick = new THREE.Group();
+  parent.add(stick);
+  cylinder(stick, mats.bamboo, 0, 0.066, 0, 0.0048, 0.132);
+  cylinder(stick, mats.coating, 0, 0.223, 0, 0.0052, 0.188);
+  cylinder(stick, mats.ash, 0, 0.322, 0, 0.0050, 0.014);
+  sphere(stick, mats.ember, 0, 0.33, 0, 0.0055, 0.0055, 0.0055);
+  return stick;
+}
+
+function incenseSmoke(parent, seed, strength = 1) {
+  const particles = new THREE.BufferGeometry();
+  const positions = [];
+  for (let i = 0; i < 14; i++) positions.push((i * 7 + seed) % 17 / 17, i / 14, (i * 11 + seed * 3) % 19 / 19);
+  particles.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  const smoke = new THREE.Points(particles, new THREE.ShaderMaterial({
+    uniforms: { clock: { value: 0 }, strength: { value: strength } },
+    transparent: true,
+    depthWrite: false,
+    vertexShader: `
+      uniform float clock;
+      varying float fade;
+      void main() {
+        float progress = fract(clock * 0.27 + position.y);
+        float curl = 9.0 * progress + 1.5 * clock + position.x * 4.0;
+        float spread = 0.009 + 0.100 * progress * progress;
+        vec3 trail = vec3(sin(curl) * spread, progress * 0.58, cos(curl + position.z) * 0.68 * spread);
+        vec4 view = modelViewMatrix * vec4(trail, 1.0);
+        gl_Position = projectionMatrix * view;
+        gl_PointSize = clamp((2.3 + 16.0 * progress) * 6.0 / -view.z, 1.0, 22.0);
+        fade = smoothstep(0.0, 0.12, progress) * (1.0 - smoothstep(0.45, 1.0, progress));
+      }
+    `,
+    fragmentShader: `
+      uniform float strength;
+      varying float fade;
+      void main() {
+        float edge = max(0.0, 1.0 - length(gl_PointCoord - vec2(0.5)) * 2.0);
+        gl_FragColor = vec4(0.82, 0.81, 0.77, edge * edge * fade * strength * 0.28);
+      }
+    `,
+  }));
+  smoke.position.y = 0.336;
+  smoke.frustumCulled = false;
+  parent.add(smoke);
+  return smoke;
+}
+
+function incenseStation(temple, renderer) {
+  const walnut = material(0x4b3426);
+  const edge = material(0x6c533a);
+  const support = material(0x6a695b);
+  const bronze = material(0x65513a, { metalness: 0.48, roughness: 0.57 });
+  const brass = material(0x92805a, { metalness: 0.32, roughness: 0.69 });
+  const ash = material(0xa39d89, { roughness: 1 });
+  box(temple, walnut, 0, 0.553, INCENSE_STAND_Z, 2.45, 0.054, 0.72).receiveShadow = true;
+  box(temple, edge, 0, 0.574, INCENSE_STAND_Z, 2.45, 0.016, 0.729);
+  box(temple, support, 0, 0.482, INCENSE_STAND_Z, 2.14, 0.080, 0.28);
+  for (const x of [-1.03, 1.03]) box(temple, walnut, x, 0.486, INCENSE_STAND_Z, 0.12, 0.083, 0.56);
+  const bowlProfile = [[0.026, 0], [0.072, 0], [0.074, 0.013], [0.112, 0.031], [0.140, 0.081], [0.147, 0.126], [0.152, 0.134], [0.147, 0.144], [0.134, 0.144], [0.129, 0.118], [0.115, 0.103]];
+  const urnGeometry = new THREE.LatheGeometry(bowlProfile.map(([x, y]) => new THREE.Vector2(x, y)), 36);
+  const urn = mesh(temple, urnGeometry, bronze, INCENSE_BOWL.x, 0.58, INCENSE_BOWL.z, 1, 1, 1);
+  urn.castShadow = true;
+  urn.receiveShadow = true;
+  const rim = mesh(temple, new THREE.TorusGeometry(0.145, 0.009, 8, 40), brass, INCENSE_BOWL.x, 0.718, INCENSE_BOWL.z, 1, 1, 1);
+  rim.rotation.x = Math.PI / 2;
+  cylinder(temple, ash, INCENSE_BOWL.x, INCENSE_BOWL.y, INCENSE_BOWL.z, 0.130, 0.007);
+  const grains = [];
+  const random = randomGenerator(629);
+  for (let i = 0; i < 86; i++) {
+    const angle = random() * TAU;
+    const d = Math.sqrt(random()) * 0.125;
+    grains.push([INCENSE_BOWL.x + Math.cos(angle) * d, INCENSE_BOWL.y + 0.004, INCENSE_BOWL.z + Math.sin(angle) * d, 0.0025, 0.0018, 0.0028, 0, 0, [0x6e6657, 0xb5ab96, 0x8c8372][i % 3]]);
+  }
+  batch(temple, lowSphere, material(0xffffff), grains);
+  for (const [x, z, height] of [[-0.056, -0.027, 0.073], [0.047, 0.031, 0.105], [0.033, -0.065, 0.055]]) {
+    cylinder(temple, bronze, INCENSE_BOWL.x + x, INCENSE_BOWL.y + height / 2, INCENSE_BOWL.z + z, 0.0042, height);
+  }
+  box(temple, walnut, -0.53, 0.606, INCENSE_STAND_Z - 0.075, 0.59, 0.045, 0.27);
+  box(temple, brass, -0.53, 0.63, INCENSE_STAND_Z - 0.075, 0.417, 0.009, 0.175);
+  const offered = [];
+  const palette = incensePalette();
+  for (let i = 0; i < INCENSE_DISPLAY_LIMIT; i++) {
+    const angle = i * 2.399963;
+    const radius = 0.076 * Math.sqrt((i + 0.6) / INCENSE_DISPLAY_LIMIT);
+    const stick = incenseStick(temple, palette);
+    stick.position.set(INCENSE_BOWL.x + Math.cos(angle) * radius, INCENSE_BOWL.y - 0.01, INCENSE_BOWL.z + Math.sin(angle) * radius);
+    stick.rotation.z = 0.024 * Math.sin(angle);
+    stick.visible = false;
+    const smoke = incenseSmoke(stick, i, 0.60);
+    offered.push({ stick, smoke });
+  }
+
+  const { x, z } = OFFERTORY;
+  box(temple, support, x, 0.468, z, 0.78, 0.071, 0.68);
+  box(temple, walnut, x, 0.738, z, 0.66, 0.51, 0.57).castShadow = true;
+  box(temple, edge, x, 0.999, z, 0.72, 0.052, 0.61);
+  box(temple, bronze, x, 1.028, z, 0.28, 0.009, 0.075);
+  box(temple, material(0x221a15), x, 1.034, z, 0.228, 0.005, 0.040);
+  for (const dx of [-0.278, 0.278]) box(temple, bronze, x + dx, 0.72, z + 0.293, 0.03, 0.42, 0.024);
+  const inscription = texture(renderer, 256, 112, (ctx, width, height) => {
+    ctx.fillStyle = '#493529';
+    ctx.fillRect(0, 0, width, height);
+    ctx.strokeStyle = '#9b8054';
+    ctx.strokeRect(10, 9, width - 20, height - 18);
+    ctx.fillStyle = '#c1a474';
+    ctx.font = '700 48px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('복전함', width / 2, height / 2);
+  });
+  box(temple, material(0xffffff, { map: inscription }), x, 0.78, z + 0.299, 0.405, 0.205, 0.012);
+  return offered;
 }
 
 function altarCompanion(plinth, side, gold, bright, dark) {
@@ -1755,9 +1894,13 @@ function avatar(scene, palette = 0xb6afa0) {
   const cup = coffeeCup(coffeeMount, coffeePalette());
   cup.position.y = -0.076;
   cup.visible = false;
+  const incense = incenseStick(torso, incensePalette());
+  incense.scale.setScalar(0.75);
+  incense.visible = false;
+  const incenseTrail = incenseSmoke(incense, 6, 0.75);
   const shadow = mesh(root, new THREE.CircleGeometry(0.44, 28), new THREE.MeshBasicMaterial({ color: 0x413e2a, opacity: 0.16, transparent: true, depthWrite: false }), 0, 0.009, 0, 1, 1, 0.87);
   shadow.rotation.x = -Math.PI / 2;
-  return { root, body, torso, head, arms, legs, shadow, helmet, vest, workTile, workwear: false, tileHeld: false, coffeeMount, cup, coffeeHeld: false, sip: 0, phase: 0, pose: 0, bowPhase: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
+  return { root, body, torso, head, arms, legs, shadow, helmet, vest, workTile, workwear: false, tileHeld: false, coffeeMount, cup, coffeeHeld: false, incense, incenseTrail, incenseSeconds: 0, incenseStartedAt: null, offering: false, sip: 0, phase: 0, pose: 0, bowElapsed: 0, bowing: false, kneel: 0, lean: 0, hands: 0 };
 }
 
 function prepareAltarScan(scan, scale, mirrored = false) {
@@ -1794,12 +1937,27 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   const delta = Math.hypot(input.x - root.position.x, input.z - root.position.z);
   const speed = Math.min(1, delta / Math.max(dt, 0.009) / (immediate ? 2.1 : 3.5));
   const bowing = ['bow', 'prostrate', 'jeol', 'bowing', '108', '절하기'].includes(action);
+  const offering = action === 'incense' || action === 'offer-incense';
+  const incenseDuration = INCENSE_SEQUENCE_DURATION / 1000;
+  const reportedIncense = Number.isFinite(input.incensePhase) ? clamp(input.incensePhase, 0, 1) * incenseDuration : null;
+  const sameOffering = object.offering && object.incenseStartedAt === (input.incenseStartedAt ?? null);
+  if (!offering) object.incenseSeconds = 0;
+  else if (immediate && reportedIncense !== null) object.incenseSeconds = reportedIncense;
+  else object.incenseSeconds = Math.min(incenseDuration, Math.max(sameOffering ? object.incenseSeconds + dt : 0, reportedIncense ?? 0));
+  object.incenseStartedAt = input.incenseStartedAt ?? null;
+  object.offering = offering;
+  const incenseTime = object.incenseSeconds;
+  const holdingIncense = offering && !immediate && Number.isFinite(input.incenseStartedAt) ? incenseTime >= 3.3 && incenseTime < 7.15 : Boolean(input.incenseHeld);
+  const smooth = THREE.MathUtils.smoothstep;
+  const incenseBow = offering ? smooth(incenseTime, 0.55, 1.34) * (1 - smooth(incenseTime, 1.57, 2.4)) : 0;
+  const incenseReach = offering ? smooth(incenseTime, 4.65, 6.65) * (1 - smooth(incenseTime, 7.15, 7.95)) : 0;
+  const incenseSalute = offering ? smooth(incenseTime, 9.4, 10.2) * (1 - smooth(incenseTime, 10.7, 11.25)) : 0;
   const carryingTile = Boolean(input.tileHeld ?? object.tileHeld) || action === 'carry';
   const wearingWorkwear = carryingTile || Boolean(input.workwear ?? object.workwear);
   const walking = !bowing && (action === 'walk' || action === 'walking' || action === 'move' || speed > 0.065);
   const sipping = action === 'sip' || action === 'sip-sit';
   const seated = ['sit', 'seated', 'kneel', 'sitting', 'sip-sit'].includes(action);
-  const praying = bowing || ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
+  const praying = bowing || offering && ((incenseTime >= 0.26 && incenseTime < 3.3) || (incenseTime >= 9.25 && incenseTime < 11.45)) || ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
   const dancing = action === 'dance' || action === 'dancing' || action === '춤';
   const lerp = immediate ? 1 : 1 - Math.exp(-10 * dt);
   const angle = input.angle ?? 0;
@@ -1809,10 +1967,10 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   root.rotation.y += Math.atan2(Math.sin(angle - root.rotation.y), Math.cos(angle - root.rotation.y)) * lerp;
   object.pose = THREE.MathUtils.lerp(object.pose, seated ? 1 : 0, 1 - Math.exp(-7 * dt));
   if (bowing) {
-    object.bowPhase = Number.isFinite(input.bowPhase) ? clamp(input.bowPhase, 0, 1) : object.bowing ? (object.bowPhase + dt / BOW_SECONDS) % 1 : 0;
-    const smooth = THREE.MathUtils.smoothstep;
-    object.kneel = smooth(object.bowPhase, 0.04, 0.34) * (1 - smooth(object.bowPhase, 0.66, 0.96));
-    object.lean = smooth(object.bowPhase, 0.19, 0.45) * (1 - smooth(object.bowPhase, 0.55, 0.82));
+    object.bowElapsed = object.bowing ? (object.bowElapsed + dt * 1000) % BOW_CYCLE_DURATION : 0;
+    const phase = Number.isFinite(input.bowPhase) ? clamp(input.bowPhase, 0, 1) : Math.min(1, object.bowElapsed / BOW_ACTION_DURATION);
+    object.kneel = smooth(phase, 0.015, BOW_PREPARE_END + 0.085) * (1 - smooth(phase, 0.79, 1));
+    object.lean = smooth(phase, BOW_PREPARE_END, BOW_DESCENT_END) * (1 - smooth(phase, BOW_HOLD_END, 1));
   } else {
     const recover = Math.exp(-12 * dt);
     object.kneel *= recover;
@@ -1825,8 +1983,8 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   const sit = bowing ? 0 : object.pose;
   const benchHeight = seated && CAFE_BENCHES.some(bench => Math.hypot(input.x - bench.x, input.z - bench.z) < 0.26) ? 0.16 : 0;
   const breathing = bowing ? 0 : Math.sin(time * 2.1) * 0.009;
-  body.position.y = (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
-  torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean;
+  body.position.y = (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean - 0.17 * incenseReach + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
+  torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean + 0.47 * incenseBow + 0.55 * incenseReach + 0.18 * incenseSalute;
   torso.position.z = 0.135 * object.lean;
   body.rotation.z = dancing ? Math.sin(time * 4) * 0.26 : 0;
   head.rotation.x = 0.10 * object.lean - (bowing ? 0 : 0.025 * Math.sin(time * 1.6));
@@ -1841,8 +1999,8 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   object.sip = THREE.MathUtils.lerp(object.sip, sipping ? 1 : 0, 1 - Math.exp(-10 * dt));
   object.helmet.visible = wearingWorkwear;
   object.vest.visible = wearingWorkwear;
-  object.workTile.visible = carryingTile && !bowing;
-  object.cup.visible = object.coffeeHeld && !bowing && !carryingTile;
+  object.workTile.visible = carryingTile && !bowing && !holdingIncense;
+  object.cup.visible = object.coffeeHeld && !bowing && !carryingTile && !offering && !holdingIncense;
   if (object.workTile.visible) {
     for (let i = 0; i < 2; i++) {
       arms[i].rotation.x = -1.39;
@@ -1856,6 +2014,18 @@ function stepAvatar(object, input, dt, time, immediate = false) {
     cupPitch.setFromAxisAngle(PITCH_AXIS, 0.42 * object.sip);
     hand.getWorldQuaternion(cupRotation).invert().multiply(root.quaternion).multiply(cupPitch);
     object.coffeeMount.quaternion.copy(cupRotation);
+  }
+  object.incense.visible = holdingIncense && !bowing;
+  if (holdingIncense || incenseReach > 0) {
+    for (let i = 0; i < 2; i++) {
+      arms[i].rotation.x = -1.40 - 0.27 * incenseReach;
+      arms[i].rotation.z = (i === 0 ? 1 : -1) * (0.78 - 0.09 * incenseReach);
+    }
+  }
+  if (object.incense.visible) {
+    object.incense.position.set(-0.025 - 0.13 * incenseReach, 0.19 - 0.19 * incenseReach, 0.263 + 0.045 * incenseReach);
+    object.incense.rotation.x = -torso.rotation.x;
+    object.incenseTrail.material.uniforms.clock.value = time;
   }
   shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + 0.18 * sit + 0.31 * object.lean);
 }
@@ -1889,9 +2059,10 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
 
   landscape(scene, renderer);
   mountains(scene);
-  const { temple, mats } = createHall(scene, renderer);
+  const { temple, mats, mural } = createHall(scene, renderer);
   createCushions(temple);
   const { plinth, statue, companions } = createAltar(temple, mats);
+  const offeredIncense = incenseStation(temple, renderer);
   createLanterns(temple, mats);
   const outdoors = new THREE.Group();
   scene.add(outdoors);
@@ -1901,6 +2072,15 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   autumnMaples(outdoors);
   const { waterMap, cafe, works } = createGardens(outdoors, renderer, mats);
   let disposed = false;
+  new THREE.TextureLoader().load(new URL('./assets/hall-mural.jpg', import.meta.url).href, map => {
+    if (disposed) { map.dispose(); return; }
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    mural.map.dispose();
+    mural.map = map;
+    mural.emissiveMap = map;
+    mural.needsUpdate = true;
+  }, undefined, () => {});
   const modelLoader = import('./vendor/addons/loaders/GLTFLoader.js').then(({ GLTFLoader }) => new GLTFLoader());
   function installAltarScan(file, install) {
     modelLoader.then(loader => loader.loadAsync(new URL(`./assets/${file}`, import.meta.url).href)).then(({ scene: scan }) => {
@@ -1936,14 +2116,21 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const hit = new THREE.Vector3();
   const screen = new THREE.Vector3();
   const pickSphere = new THREE.Sphere();
-  const workTargetBounds = [
+  function stationPickAreas(items) {
+    return items.map(([id, x, y, z, width, height, depth]) => ({
+      id, bounds: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, y, z), new THREE.Vector3(width, height, depth)),
+    }));
+  }
+  const workTargetBounds = stationPickAreas([
     ['gear', WORK_HAT.x - 0.31, 0.46, WORK_HAT.z - 0.60, 1.08, 0.97, 0.72],
     ['pickup', WORK_PICKUP.x + 0.36, 0.29, WORK_PICKUP.z - 1, 1.80, 0.62, 1.16],
     ['pickup', WORK_PICKUP.x + 2.08, 0.29, WORK_PICKUP.z - 1.02, 1.76, 0.62, 1.16],
     ['deliver', WORK_BLOCK.x + 1.58, 0.29, WORK_BLOCK.z + 5.24, 1.81, 0.62, 1.16],
-  ].map(([id, x, y, z, width, height, depth]) => ({
-    id, bounds: new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x, y, z), new THREE.Vector3(width, height, depth)),
-  }));
+  ]);
+  const incenseTargets = stationPickAreas([
+    ['incense', 0, 0.69, INCENSE_STAND_Z, 2.50, 0.53, 0.78],
+    ['support', OFFERTORY.x, 0.76, OFFERTORY.z, 0.78, 0.59, 0.69],
+  ]);
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
   const cafeFloor = new THREE.Plane(UP, -CAFE_DECK_HEIGHT);
@@ -1986,6 +2173,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   function update(dt, player, peers = []) {
     dt = clamp(dt || 0.016, 0.001, 0.07);
     time += dt;
+    for (const offering of offeredIncense) if (offering.stick.visible) offering.smoke.material.uniforms.clock.value = time;
     waterMap.offset.set(time * 0.006, time * 0.004);
     cafe.cat.tail.rotation.y = Math.sin(time * 1.24) * 0.20;
     cafe.cat.head.rotation.y = Math.sin(time * 0.62) * 0.13;
@@ -2084,11 +2272,11 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     return obstructed ? null : selected;
   }
 
-  function pickWork(clientX, clientY) {
+  function pickStation(stations, clientX, clientY) {
     if (!pointRay(clientX, clientY)) return null;
     let selected = null;
     let best = Infinity;
-    for (const { id, bounds } of workTargetBounds) {
+    for (const { id, bounds } of stations) {
       if (!ray.ray.intersectBox(bounds, hit)) continue;
       const distance = hit.distanceTo(ray.ray.origin);
       if (distance >= best) continue;
@@ -2147,12 +2335,26 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     update,
     moveTarget,
     pickPeer,
-    pickWork,
+    pickWork(clientX, clientY) { return pickStation(workTargetBounds, clientX, clientY); },
+    pickIncense(clientX, clientY) { return pickStation(incenseTargets, clientX, clientY); },
     setRoom,
     project,
     nearestCushion,
     cushions: CUSHIONS,
     hallEntrance: HALL_ENTRANCE,
+    incenseApproach: INCENSE_APPROACH,
+    incenseExit: INCENSE_EXIT,
+    offeringBox: OFFERTORY,
+    setIncenseOfferings(offerings) {
+      if (Array.isArray(offerings)) {
+        const slots = new Set(offerings.map((entry, index) => Number.isInteger(entry?.slot) ? entry.slot : index));
+        offeredIncense.forEach(({ stick }, i) => { stick.visible = slots.has(i); });
+        return;
+      }
+      const number = Number(offerings);
+      const count = Number.isFinite(number) ? clamp(Math.trunc(number), 0, offeredIncense.length) : 0;
+      offeredIncense.forEach(({ stick }, i) => { stick.visible = i < count; });
+    },
     cafePickup: CAFE_PICKUP,
     cafeBenches: CAFE_BENCHES,
     workHat: WORK_HAT,

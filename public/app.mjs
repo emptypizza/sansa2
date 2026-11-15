@@ -1,6 +1,9 @@
 import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
-import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './hall-layout.mjs';
+import {
+  BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS,
+  INCENSE_APPROACH, INCENSE_EXIT, INCENSE_HOLD_END, INCENSE_HOLD_START, INCENSE_PLANT_DELAY, INCENSE_SEQUENCE_DURATION,
+} from './hall-layout.mjs';
 import { createPracticeVisual } from './practice.mjs';
 import { createCafePanel } from './cafe-panel.mjs';
 import { prayerWindow } from './prayer-schedule.mjs';
@@ -31,7 +34,6 @@ const entry = byId('entry');
 const audio = createAudio();
 const steps = ['첫 번째', '두 번째', '세 번째', '네 번째', '다섯 번째'];
 const regions = ['apac', 'na', 'eu'];
-const BOW_DURATION = 2600;
 const MOKTAK_CYCLE = 12000;
 const MOKTAK_HITS = [
   [0, .95], [1200, .95], [2400, .94], [3600, .92], [4700, .91], [5650, .90], [6450, .84], [7100, .75],
@@ -103,6 +105,11 @@ let sipSeated = false;
 let cafeState;
 let workState;
 let workPending;
+let incenseState;
+let incensePending;
+let incenseCancelRequested = false;
+let incenseRetryAt = 0;
+let incenseFacingSince;
 let near;
 let prayerState;
 let prayerSilenced = false;
@@ -159,6 +166,7 @@ function join() {
   workPending = undefined;
   updateCafe(undefined);
   updateWork(undefined);
+  resetIncense();
   occupancy = [];
   connected = 'connecting';
   const url = new URL(location.href);
@@ -178,6 +186,7 @@ function join() {
     onOccupancy(next) { occupancy = next; refreshRooms(); },
     onCafe: updateCafe,
     onWork: updateWork,
+    onIncense: updateIncense,
     onSeatRejected(seat) {
       if (player.seat !== seat) return;
       rejectedSeats.set(seat, performance.now() + 1800);
@@ -217,6 +226,119 @@ function updateWork(next) {
   const progress = byId('construction-status');
   progress.hidden = !next?.holding;
   if (next?.holding) progress.textContent = `기와 한 장 · 이 서버 ${next.completed.toLocaleString('ko-KR')} / ${next.goal.toLocaleString('ko-KR')}장`;
+}
+
+function usingIncense() {
+  return Boolean(incenseState && incenseState.phase !== 'idle');
+}
+
+function updateIncense(next) {
+  const wasUsingIncense = usingIncense();
+  incenseState = next;
+  if (wasUsingIncense && !usingIncense()) {
+    stopTravel();
+    incenseFacingSince = undefined;
+    player.incensePhase = undefined;
+    player.incenseHeld = false;
+  }
+  world?.setIncenseOfferings?.(next?.burning ?? []);
+  const waiting = next?.phase === 'queued';
+  byId('incense-queue').hidden = !waiting;
+  if (waiting) {
+    const message = `대기 중 · 앞에 ${next.ahead}명`;
+    if (byId('incense-status').textContent !== message) byId('incense-status').textContent = message;
+  }
+  byId('labels').hidden = next?.phase === 'offering' || next?.phase === 'clearing';
+}
+
+function resetIncense() {
+  incensePending = undefined;
+  incenseCancelRequested = false;
+  incenseRetryAt = 0;
+  incenseFacingSince = undefined;
+  updateIncense(undefined);
+}
+
+async function performIncense(action) {
+  if (!presence || incensePending) return;
+  const pending = { connection: presence };
+  incensePending = pending;
+  const result = await pending.connection.incense(action);
+  if (incensePending !== pending) return;
+  incensePending = undefined;
+  incenseRetryAt = performance.now() + (result.error ? 220 : 100);
+  if (incenseCancelRequested && action !== 'cancel') {
+    performIncense('cancel');
+    return;
+  }
+  if (action === 'cancel') incenseCancelRequested = false;
+  if (pending.connection !== presence) return;
+  if (result.error) {
+    const messages = {
+      'already-burning': '올린 향이 타고 있어요.', 'holding-coffee': '들고 있는 커피를 먼저 마셔 주세요.',
+      'holding-tile': '들고 있는 기와를 먼저 내려놓으세요.', offline: '산사에 연결된 뒤 다시 시도해 주세요.',
+    };
+    if (action === 'join' || (action === 'cancel' && result.error === 'offline')) {
+      status(messages[result.error] ?? '향로에 잠시 후 다시 와 주세요.');
+    }
+  } else if (action === 'clear') status('향을 올렸어요.');
+}
+
+function offerIncense() {
+  if (usingIncense() || incensePending) return;
+  if ((incenseState?.ownBurningUntil ?? 0) > prayerNow()) { status('올린 향이 타고 있어요.'); return; }
+  if (sipUntil || cafeState?.held) { status('들고 있는 커피를 먼저 마셔 주세요.'); return; }
+  if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
+  stopBowing();
+  stopTravel();
+  greetUntil = 0;
+  keys.clear();
+  player.action = 'idle';
+  performIncense('join');
+}
+
+function cancelIncense() {
+  if (!usingIncense() && !incensePending) return;
+  incenseCancelRequested = true;
+  performIncense('cancel');
+}
+
+function advanceIncense(now) {
+  if (!usingIncense() || incenseCancelRequested) return;
+  const ready = !incensePending && now >= incenseRetryAt;
+  if (incenseState.phase === 'reserved') {
+    const distance = Math.hypot(player.x - INCENSE_APPROACH.x, player.z - INCENSE_APPROACH.z);
+    if (distance > .18) {
+      if (!target && !routeTo(INCENSE_APPROACH)) cancelIncense();
+    } else {
+      player.x = INCENSE_APPROACH.x;
+      player.z = INCENSE_APPROACH.z;
+      player.angle = INCENSE_APPROACH.angle;
+      incenseFacingSince ??= now;
+      if (ready && now - incenseFacingSince >= 550) performIncense('offer');
+    }
+    return;
+  }
+  if (incenseState.activeSince === null) return;
+  const elapsed = prayerNow() - incenseState.activeSince;
+  if (incenseState.phase === 'offering' || elapsed <= INCENSE_SEQUENCE_DURATION + 350) {
+    player.action = 'incense';
+    player.angle = INCENSE_APPROACH.angle;
+    player.incensePhase = Math.max(0, Math.min(1, elapsed / INCENSE_SEQUENCE_DURATION));
+    player.incenseHeld = elapsed >= INCENSE_HOLD_START && elapsed < INCENSE_HOLD_END;
+    if (incenseState.phase === 'offering') {
+      if (ready && elapsed >= INCENSE_PLANT_DELAY) performIncense('complete');
+    } else {
+      const retreat = Math.max(0, Math.min(1, (elapsed - 8050) / 1200));
+      player.x = INCENSE_APPROACH.x;
+      player.z = INCENSE_APPROACH.z + (INCENSE_EXIT.z - INCENSE_APPROACH.z) * retreat;
+    }
+    return;
+  }
+  if (target) return;
+  if (Math.hypot(player.x - INCENSE_EXIT.x, player.z - INCENSE_EXIT.z) > .18) {
+    if (!routeTo(INCENSE_EXIT)) cancelIncense();
+  } else if (ready) performIncense('clear');
 }
 
 function workStations() {
@@ -261,7 +383,7 @@ async function performWork(action) {
 }
 
 function useWorkStation(station) {
-  if (!workState || workPending) return;
+  if (!workState || workPending || usingIncense()) return;
   stopBowing();
   greetUntil = 0;
   const act = () => {
@@ -553,13 +675,14 @@ function routeTo(destination, fromMap = false, onArrival) {
 }
 
 function goTo(destination, fromMap = false) {
+  if (usingIncense()) return;
   stopBowing();
   greetUntil = 0;
   routeTo(destination, fromMap);
 }
 
 function greet() {
-  if (!entry.hidden || practiceMode) return;
+  if (!entry.hidden || practiceMode || usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (bowSession?.phase === 'active' || bowSession?.phase === 'finish') {
     bowSession.greetAfter = true;
@@ -576,8 +699,10 @@ function seatAvailable({ id }) {
 }
 
 function bow() {
+  if (usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (bowSession?.phase === 'active') {
+    if (bowSession.completed) { stopBowing(); return; }
     bowSession.phase = 'finish';
     byId('bow-text').textContent = '멈추는 중';
     return;
@@ -596,6 +721,13 @@ function bow() {
   bowSession = { phase: approaching ? 'entrance' : 'search', retryAt: 0 };
   byId('bow').setAttribute('aria-pressed', true);
   byId('bow-text').textContent = '멈추기';
+}
+
+function startBowCycle(session, now) {
+  session.phase = 'active';
+  session.started = now;
+  session.completed = false;
+  audio.play('bow');
 }
 
 function advanceBow(now) {
@@ -628,18 +760,17 @@ function advanceBow(now) {
     player.x = cushion.x;
     player.z = cushion.z;
     player.angle = Math.PI;
-    session.phase = 'active';
-    session.started = now;
-    audio.play('bow');
+    startBowCycle(session, now);
   } else if (session.phase === 'greeting' && now >= greetUntil) {
-    session.phase = 'active';
-    session.started = now;
-    audio.play('bow');
+    startBowCycle(session, now);
   }
   if (session.phase !== 'active' && session.phase !== 'finish') return;
   const elapsed = now - session.started;
-  if (elapsed >= BOW_DURATION) {
-    player.bows += 1;
+  if (elapsed >= BOW_ACTION_DURATION) {
+    if (!session.completed) {
+      session.completed = true;
+      player.bows += 1;
+    }
     if (session.phase === 'finish') {
       stopBowing();
       if (session.greetAfter) greet();
@@ -653,11 +784,10 @@ function advanceBow(now) {
       audio.play('greet');
       return;
     }
-    session.started = now;
-    audio.play('bow');
+    if (elapsed >= BOW_CYCLE_DURATION) startBowCycle(session, now);
   }
   player.action = 'bow';
-  player.bowPhase = (now - session.started) / BOW_DURATION;
+  player.bowPhase = Math.min(1, (now - session.started) / BOW_ACTION_DURATION);
 }
 
 function renderInstrument() {
@@ -721,6 +851,7 @@ function closePractice() {
 }
 
 function openPractice(mode) {
+  if (usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (practiceMode === mode) { closePractice(); return; }
   if (practiceMode) closePractice();
@@ -753,6 +884,7 @@ function nearbyPlace() {
   const interact = byId('interact');
   const coffeeCounter = { ...point('cafe'), ...world.cafePickup };
   const coffeeBench = world.cafeBenches?.find((bench) => Math.hypot(player.x - bench.x, player.z - bench.z) < 1.2);
+  const incense = { ...INCENSE_APPROACH, id: 'incense', label: '향 올리기' };
   const available = [coffeeCounter, point('bell'), point('pagoda'), point('hall'), point('pond')];
   const cushion = world?.nearestCushion?.(player.x, player.z);
   const station = workState && workStations()
@@ -760,11 +892,15 @@ function nearbyPlace() {
     .map((point) => ({ ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) }))
     .filter((point) => point.distance < point.radius)
     .sort((a, b) => a.distance - b.distance)[0];
-  const closest = station ?? available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
+  const closest = station ?? (Math.hypot(player.x - incense.x, player.z - incense.z) < 2.1 ? incense : undefined)
+    ?? available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
     ?? (coffeeBench ? { ...coffeeBench, id: 'cafe-bench' } : undefined)
     ?? (cushion?.distance < .85 ? point('hall') : undefined);
   near = closest;
-  interact.hidden = !near || Boolean(bowSession);
+  const incenseBusy = usingIncense();
+  interact.hidden = !near || Boolean(bowSession) || incenseBusy;
+  const box = world.offeringBox;
+  byId('incense-support').hidden = !box || incenseBusy || (near?.id !== 'incense' && Math.hypot(player.x - box.x, player.z - box.z) > 2.5);
   if (near) {
     const seated = player.action === 'sit' || player.action === 'sip-sit';
     const label = near.label ?? (seated && ['hall', 'pond', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
@@ -775,8 +911,9 @@ function nearbyPlace() {
 }
 
 function interact() {
-  if (!near) return;
-  if (near.action) useWorkStation(near);
+  if (!near || usingIncense()) return;
+  if (near.id === 'incense') offerIncense();
+  else if (near.action) useWorkStation(near);
   else if (workState?.holding) status('들고 있는 기와를 먼저 내려놓으세요.');
   else if (near.id === 'cafe') {
     stopTravel();
@@ -857,6 +994,7 @@ function animate(now) {
   if (now - lastPrayerSync > 60000) syncPrayerClock();
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
+  if (usingIncense()) dx = dz = 0;
   if (dx || dz) { stopTravel(); stopBowing(); }
   else if (target) {
     dx = target.x - player.x;
@@ -905,6 +1043,7 @@ function animate(now) {
     else if (player.action !== 'sit') player.action = 'idle';
     advanceBow(now);
   }
+  advanceIncense(now);
   if ((!practiceMode && !panel.open) || now - lastWorldFrame >= 100) {
     const worldDt = Math.min(.07, (now - (lastWorldFrame || now)) / 1000);
     world.update(worldDt, player, peerList);
@@ -946,6 +1085,7 @@ function leave() {
   sipUntil = 0;
   updateCafe(undefined);
   updateWork(undefined);
+  resetIncense();
   cancelAnimationFrame(frame);
   frame = undefined;
   byId('entry-message').textContent = '산사에서 잠깐 쉬었다 왔어요.';
@@ -987,6 +1127,10 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   const tracked = pointers.delete(event.pointerId);
   touchDistance = undefined;
   if (tracked && !dragging && type === 'pointerup') {
+    if (usingIncense()) return;
+    const incense = world?.pickIncense?.(event.clientX, event.clientY);
+    if (incense === 'incense') { offerIncense(); return; }
+    if (incense === 'support') { byId('support').click(); return; }
     const work = world?.pickWork?.(event.clientX, event.clientY);
     if (work && workState) {
       const station = workStations().find(({ action, id }) => action === work || (work === 'gear' && id === 'work-gear'));
@@ -1034,7 +1178,11 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (['input', 'select', 'textarea'].includes(event.target.tagName?.toLowerCase())) return;
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) { event.preventDefault(); keys.add(key); }
+  if (key === 'escape' && (usingIncense() || incensePending)) { event.preventDefault(); cancelIncense(); return; }
+  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+    event.preventDefault();
+    if (!usingIncense()) keys.add(key);
+  }
   if (key === ' ' && event.target.closest('button')) return;
   const shortcut = ({ 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
   if (shortcut) {
@@ -1057,6 +1205,8 @@ window.addEventListener('pageshow', (event) => { if (event.persisted && frame) j
 
 byId('stop-travel').onclick = stopTravel;
 byId('interact').onclick = interact;
+byId('incense-cancel').onclick = cancelIncense;
+byId('incense-support').onclick = () => byId('support').click();
 byId('drink-coffee').onclick = drinkCoffee;
 byId('places').onclick = showMap;
 byId('rooms').onclick = showRooms;

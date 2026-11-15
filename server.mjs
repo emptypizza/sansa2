@@ -4,7 +4,11 @@ import { stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS } from './public/hall-layout.mjs';
+import {
+  BOW_ACTION_DURATION, BOW_CYCLE_DURATION, BOW_REST_DURATION, CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS,
+  INCENSE_APPROACH, INCENSE_BURN_DURATION, INCENSE_HOLD_END, INCENSE_HOLD_START, INCENSE_PLANT_DELAY,
+  INCENSE_SEQUENCE_DURATION,
+} from './public/hall-layout.mjs';
 import { prayerWindow } from './public/prayer-schedule.mjs';
 import { WORK_DROP, WORK_GOAL, WORK_HAT, WORK_PICKUP, WORK_REACH } from './public/work-layout.mjs';
 
@@ -39,8 +43,11 @@ const workStations = new Map([
 const coffeeKinds = ['regular', 'decaf'];
 const coffeePrice = 25;
 const cafePickup = { x: 14.03, z: 15.82 };
-const bowDuration = 2600;
 const bowTimingTolerance = 200;
+const incenseArrivalLease = 30_000;
+const incenseRitualLease = INCENSE_SEQUENCE_DURATION + 8_000;
+const incenseApproachRadius = 0.25;
+const incenseClearDistance = 0.45;
 const idleRetention = 2 * 60 * 60 * 1000;
 
 function sendEvent(response, event, data) {
@@ -72,14 +79,20 @@ function broadcastOccupancy() {
 }
 
 function broadcastPeers(channel) {
+  const now = Date.now();
   const peers = [];
   for (const client of channel.clients) {
     if (!client.player) continue;
+    const incenseStartedAt = client.incense?.activeSince ?? null;
+    const incenseElapsed = incenseStartedAt === null ? -1 : Math.max(0, now - incenseStartedAt);
     peers.push({
       ...client.player,
       coffeeHeld: client.visitor.held,
       workwear: client.workwear,
       tileHeld: channel.tileCarrier === client,
+      incenseHeld: incenseElapsed >= INCENSE_HOLD_START && incenseElapsed < INCENSE_HOLD_END,
+      incensePhase: incenseElapsed < 0 ? null : Math.min(1, incenseElapsed / INCENSE_SEQUENCE_DURATION),
+      incenseStartedAt,
     });
   }
   for (const { response } of channel.clients) {
@@ -118,6 +131,82 @@ function cafeState({ channel, visitor }) {
 
 function sendCafe(connection) {
   sendEvent(connection.response, 'cafe', cafeState(connection));
+}
+
+function hasCafeCups(channel) {
+  return coffeeKinds.some((kind) => channel.cups[kind].size);
+}
+
+function ownIncense(connection) {
+  return connection.channel.burningIncense.find(({ owner }) => owner === connection.visitor.key);
+}
+
+function incenseState(connection) {
+  const { channel, incense } = connection;
+  return {
+    phase: incense?.phase ?? 'idle',
+    ahead: Math.max(0, channel.incenseQueue.indexOf(connection)),
+    activeSince: incense?.activeSince ?? null,
+    expiresAt: incense?.expiresAt ?? null,
+    ownBurningUntil: ownIncense(connection)?.expiresAt ?? null,
+    burning: channel.burningIncense.map(({ id, startedAt, expiresAt, slot }) => ({ id, startedAt, expiresAt, slot })),
+  };
+}
+
+function sendIncense(connection) {
+  sendEvent(connection.response, 'incense', incenseState(connection));
+}
+
+function incenseInProgress(connection) {
+  return connection.incense?.phase === 'offering' || connection.incense?.phase === 'clearing';
+}
+
+function leaveIncense(connection) {
+  const { incenseQueue } = connection.channel;
+  const position = incenseQueue.indexOf(connection);
+  if (position === -1) return false;
+  incenseQueue.splice(position, 1);
+  connection.incense = null;
+  return true;
+}
+
+function syncIncense(channel, now, changed = false) {
+  const previousCount = channel.burningIncense.length;
+  channel.burningIncense = channel.burningIncense.filter(({ expiresAt }) => expiresAt > now);
+  if (channel.burningIncense.length !== previousCount) changed = true;
+
+  const active = channel.incenseQueue[0];
+  if (active?.incense.expiresAt <= now) {
+    leaveIncense(active);
+    changed = true;
+  }
+  const next = channel.incenseQueue[0];
+  if (next?.incense.phase === 'queued') {
+    next.incense = { phase: 'reserved', expiresAt: now + incenseArrivalLease };
+    changed = true;
+  }
+
+  clearTimeout(channel.incenseTimer);
+  const startedAt = next?.incense.activeSince;
+  const visualDeadlines = startedAt === undefined ? [] :
+    [INCENSE_HOLD_START, INCENSE_HOLD_END, INCENSE_SEQUENCE_DURATION]
+      .map((offset) => startedAt + offset).filter((boundary) => boundary > now);
+  const deadline = Math.min(next?.incense.expiresAt ?? Infinity,
+    ...visualDeadlines, ...channel.burningIncense.map(({ expiresAt }) => expiresAt));
+  if (Number.isFinite(deadline)) {
+    channel.incenseTimer = setTimeout(() => {
+      syncIncense(channel, Date.now());
+      broadcastPeers(channel);
+      if (!channel.clients.size && !channel.burningIncense.length && !hasCafeCups(channel)) {
+        channels.delete(channel.key);
+      }
+    }, Math.max(1, deadline - now));
+    channel.incenseTimer.unref();
+  }
+  if (changed) {
+    for (const client of channel.clients) sendIncense(client);
+    schedulePeers(channel);
+  }
 }
 
 function workTarget(channel) {
@@ -167,6 +256,7 @@ function disconnect(connection) {
   if (!connections.delete(connection.token)) return;
   const { channel, visitor } = connection;
   channel.clients.delete(connection);
+  if (leaveIncense(connection)) syncIncense(channel, Date.now(), true);
   if (channel.tileCarrier === connection) {
     channel.tileCarrier = null;
     broadcastWork(channel);
@@ -180,7 +270,7 @@ function disconnect(connection) {
   } else {
     clearTimeout(channel.broadcastTimer);
     channel.broadcastTimer = null;
-    if (coffeeKinds.some((kind) => channel.cups[kind].size)) {
+    if (hasCafeCups(channel) || channel.burningIncense.length) {
       channel.disconnectedAt = Date.now();
     } else {
       channels.delete(channel.key);
@@ -209,6 +299,7 @@ function startPresence(response, params) {
   const key = channelKey(region, room, instance);
   const channel = channels.get(key) ?? {
     key, room, region, instance, clients: new Set(), cups: { regular: new Map(), decaf: new Map() },
+    incenseQueue: [], burningIncense: [],
   };
   const token = randomUUID();
   const visitorKey = resume ? JSON.stringify([id, resume]) : token;
@@ -230,7 +321,7 @@ function startPresence(response, params) {
     previous.response.end();
   }
   const connection = {
-    token, id, channel, visitor, response, player: null, reportedBows: null, bowRun: null, workwear: false,
+    token, id, channel, visitor, response, player: null, reportedBows: null, bowRun: null, workwear: false, incense: null,
   };
   if (resume) visitors.set(visitorKey, visitor);
   visitor.connection = connection;
@@ -246,6 +337,7 @@ function startPresence(response, params) {
   sendEvent(response, 'session', { token });
   sendCafe(connection);
   sendWork(connection);
+  sendIncense(connection);
   broadcastOccupancy();
   schedulePeers(channel);
 }
@@ -281,11 +373,13 @@ function accountForBows(connection, player, reported, now) {
     connection.reportedBows = reported;
   } else if (reported !== undefined && run && reported > connection.reportedBows) {
     const earned = reported - connection.reportedBows;
-    const possible = Math.floor((now - run.started + bowTimingTolerance) / bowDuration) - run.earned;
+    const elapsed = now - run.started + bowTimingTolerance;
+    const possible = 1 + Math.floor((elapsed - BOW_ACTION_DURATION) / BOW_CYCLE_DURATION) - run.earned;
     if (earned <= possible) {
       connection.reportedBows = reported;
       run.earned += earned;
       connection.visitor.bows += earned;
+      connection.visitor.lastBowCompletedAt = run.started + BOW_ACTION_DURATION + (run.earned - 1) * BOW_CYCLE_DURATION;
       sendCafe(connection);
     }
   }
@@ -297,7 +391,8 @@ function accountForBows(connection, player, reported, now) {
 
   // Rebaseline on a new run so time offline or outside a cushion never earns credit.
   if (reported !== undefined) connection.reportedBows = Math.max(connection.reportedBows ?? 0, reported);
-  connection.bowRun = onCushion ? { seat: player.seat, started: now, earned: 0 } : null;
+  const restUntil = (connection.visitor.lastBowCompletedAt ?? -Infinity) + BOW_REST_DURATION;
+  connection.bowRun = onCushion ? { seat: player.seat, started: Math.max(now, restUntil), earned: 0 } : null;
 }
 
 async function updatePresence(request, response) {
@@ -367,6 +462,7 @@ async function updateCafe(request, response) {
     return cafeReply(response, 400, connection, 'invalid-kind');
   }
   if (channel.tileCarrier === connection) return cafeReply(response, 409, connection, 'holding-tile');
+  if (incenseInProgress(connection)) return cafeReply(response, 409, connection, 'holding-incense');
   if (!player || Math.hypot(player.x - cafePickup.x, player.z - cafePickup.z) > 2.3) {
     return cafeReply(response, 409, connection, 'too-far');
   }
@@ -429,6 +525,9 @@ async function updateWork(request, response) {
   if (visitor.held && action !== 'return') {
     return workReply(response, 409, connection, { error: 'holding-coffee' });
   }
+  if (incenseInProgress(connection) && action !== 'return') {
+    return workReply(response, 409, connection, { error: 'holding-incense' });
+  }
 
   const holding = channel.tileCarrier === connection;
   if (action === 'gear' || action === 'return') {
@@ -463,6 +562,73 @@ async function updateWork(request, response) {
   }
   schedulePeers(channel);
   return workReply(response, 200, connection);
+}
+
+function incenseReply(response, status, connection, error) {
+  const data = {};
+  if (connection) data.incense = incenseState(connection);
+  if (error) data.error = error;
+  sendJSON(response, status, data);
+}
+
+async function updateIncense(request, response) {
+  const connection = authorizedConnection(request);
+  if (!connection) return incenseReply(response, 401, null, 'unauthorized');
+  const state = await readJSON(request, response);
+  if (!state) return;
+  if (!connections.has(connection.token)) return incenseReply(response, 401, null, 'unauthorized');
+
+  const { action } = state;
+  const { channel, player, visitor } = connection;
+  const now = Date.now();
+  syncIncense(channel, now);
+  const { incense } = connection;
+  if (action === 'cancel') {
+    if (leaveIncense(connection)) syncIncense(channel, now, true);
+    return incenseReply(response, 200, connection);
+  }
+  if (!['join', 'offer', 'complete', 'clear'].includes(action)) {
+    return incenseReply(response, 400, connection, 'invalid-action');
+  }
+  if (channel.room !== 'maru') return incenseReply(response, 409, connection, 'unavailable');
+  if ((action === 'join' || action === 'offer') && (visitor.held || channel.tileCarrier === connection)) {
+    return incenseReply(response, 409, connection, visitor.held ? 'holding-coffee' : 'holding-tile');
+  }
+
+  const distance = player ? Math.hypot(player.x - INCENSE_APPROACH.x, player.z - INCENSE_APPROACH.z) : Infinity;
+  if (action === 'join') {
+    if (incense) return incenseReply(response, 200, connection);
+    if (ownIncense(connection)) return incenseReply(response, 409, connection, 'already-burning');
+    connection.incense = { phase: 'queued' };
+    channel.incenseQueue.push(connection);
+  } else if (action === 'offer') {
+    if (incense?.phase === 'offering') return incenseReply(response, 200, connection);
+    if (incense?.phase !== 'reserved') return incenseReply(response, 409, connection, 'not-reserved');
+    if (distance > incenseApproachRadius) return incenseReply(response, 409, connection, 'too-far');
+    connection.incense = { phase: 'offering', activeSince: now, expiresAt: now + incenseRitualLease };
+  } else if (action === 'complete') {
+    if (incense?.phase === 'clearing') return incenseReply(response, 200, connection);
+    if (incense?.phase !== 'offering') return incenseReply(response, 409, connection, 'not-offering');
+    if (now - incense.activeSince < INCENSE_PLANT_DELAY) return incenseReply(response, 409, connection, 'not-ready');
+    if (distance > incenseApproachRadius) return incenseReply(response, 409, connection, 'too-far');
+
+    const occupiedSlots = new Set(channel.burningIncense.map(({ slot }) => slot));
+    let slot = 0;
+    while (occupiedSlots.has(slot)) slot++;
+    channel.burningIncense.push({
+      id: randomUUID(), owner: visitor.key, startedAt: now, expiresAt: now + INCENSE_BURN_DURATION, slot,
+    });
+    incense.phase = 'clearing';
+  } else {
+    if (!incense && ownIncense(connection)) return incenseReply(response, 200, connection);
+    if (incense?.phase !== 'clearing') return incenseReply(response, 409, connection, 'not-clearing');
+    if (now - incense.activeSince < INCENSE_SEQUENCE_DURATION) return incenseReply(response, 409, connection, 'not-ready');
+    if (!player || distance < incenseClearDistance) return incenseReply(response, 409, connection, 'not-clear');
+    leaveIncense(connection);
+  }
+
+  syncIncense(channel, now, true);
+  return incenseReply(response, 200, connection);
 }
 
 function parseAudioRange(header, size) {
@@ -538,6 +704,8 @@ const server = createServer(async (request, response) => {
       await updateCafe(request, response);
     } else if (pathname === '/api/work' && request.method === 'POST') {
       await updateWork(request, response);
+    } else if (pathname === '/api/incense' && request.method === 'POST') {
+      await updateIncense(request, response);
     } else if (pathname === '/api/prayer' && request.method === 'GET') {
       sendJSON(response, 200, prayerWindow());
     } else if (pathname === '/api/occupancy' && request.method === 'GET') {
