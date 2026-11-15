@@ -385,9 +385,106 @@ function mergeMesh(parent, geometries, mat) {
   return mesh(parent, combined, mat, 0, 0, 0, 1, 1, 1);
 }
 
+function cheongyeondangRoof(temple) {
+  const relief = 9.116;
+  const eaveHalfDepth = 9.24;
+  const ridgeHalfDepth = 8.19;
+  const slope = (t, u) => HALL.floor + 0.555 * (12 - 4.1 * t + 0.9 * t * t + 0.65 * t ** 3 * Math.abs(u) ** 8);
+  const roofPoint = (sign, hip, t, u) => {
+    const reach = THREE.MathUtils.lerp(ridgeHalfDepth, eaveHalfDepth, t);
+    const x = (hip ? u : sign) * t * relief;
+    const z = HALL.centerZ + (hip ? sign : u) * reach;
+    return [x, slope(t, u), z];
+  };
+  const clay = material(0x383d3d, { side: THREE.DoubleSide, vertexColors: true, roughness: 0.94 });
+  const rounds = material(0x494e4d, { roughness: 0.88 });
+  const join = material(0x2d3233);
+  const eave = material(0x3f332b);
+  const timberEnd = material(0x826b54);
+  const ribs = [];
+  const endGrain = [];
+  const tone = new THREE.Color(0xc8c4b7);
+  const slate = new THREE.Color();
+  const curve = (points, radius, segments = 12, sides = 6) =>
+    new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points.map(point => new THREE.Vector3(...point))), segments, radius, sides, false);
+
+  for (const hip of [false, true]) {
+    for (const sign of [-1, 1]) {
+      const vertices = [];
+      const indices = [];
+      const colors = [];
+      const columns = 49;
+      const courses = 16;
+      for (let i = 0; i < columns; i++) {
+        const u = i / (columns - 1) * 2 - 1;
+        for (let j = 0; j <= courses; j++) {
+          const t = j / courses;
+          vertices.push(...roofPoint(sign, hip, t, u));
+          slate.copy(tone).multiplyScalar(0.84 + 0.13 * Math.sin(i * 0.26 + j * 0.39) ** 2 + 0.10 * Math.sin(i * 1.37) ** 2);
+          colors.push(slate.r, slate.g, slate.b);
+          if (!(i && j)) continue;
+          const current = i * (courses + 1) + j;
+          const a = current - courses - 2;
+          const b = current - courses - 1;
+          const c = current - 1;
+          if (sign < 0) indices.push(a, b, c, b, current, c);
+          else indices.push(a, c, b, b, c, current);
+        }
+      }
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      const face = mesh(temple, geometry, clay, 0, 0, 0, 1, 1, 1);
+      face.name = '청연당 · 기와 지붕';
+      face.castShadow = face.receiveShadow = true;
+
+      const channels = hip ? 52 : 56;
+      for (let i = 1; i < channels; i++) {
+        const u = i / channels * 2 - 1;
+        const start = hip ? 0.18 + (1 - Math.abs(u)) * 0.10 : 0.01;
+        const path = Array.from({ length: 8 }, (_, j) => {
+          const point = roofPoint(sign, hip, THREE.MathUtils.lerp(start, 1, j / 7), u);
+          point[1] += 0.031;
+          return point;
+        });
+        ribs.push(curve(path, i % 3 === 0 ? 0.063 : 0.047));
+        const [x, y, z] = path.at(-1);
+        endGrain.push([x - (hip ? 0 : sign * 0.095), y - 0.215, z - (hip ? sign * 0.095 : 0), hip ? 0.105 : 0.19, 0.16, hip ? 0.19 : 0.105]);
+      }
+      const line = Array.from({ length: 13 }, (_, i) => roofPoint(sign, hip, 1, i / 6 - 1));
+      tube(temple, join, line.map(([x, y, z]) => [x, y - 0.043, z]), 0.105, 30);
+      tube(temple, eave, line.map(([x, y, z]) => [x - (hip ? 0 : sign * 0.14), y - 0.225, z - (hip ? sign * 0.14 : 0)]), 0.148, 30, 6);
+      if (!hip) {
+        for (const corner of [-1, 1]) {
+          const seam = Array.from({ length: 10 }, (_, i) => roofPoint(sign, false, i / 9, corner));
+          tube(temple, join, seam.map(([x, y, z], i) => [x, y + 0.12 + 0.12 * (i / 9) ** 7, z]), 0.145, 24);
+        }
+      }
+    }
+  }
+  mergeMesh(temple, ribs, rounds).receiveShadow = true;
+  batch(temple, boxGeometry, timberEnd, endGrain);
+  const ridge = Array.from({ length: 13 }, (_, i) => {
+    const u = i / 6 - 1;
+    return [0, HALL.floor + 6.77 + 0.125 * Math.abs(u) ** 8, HALL.centerZ + (ridgeHalfDepth + 0.08) * u];
+  });
+  tube(temple, join, ridge, 0.17, 36);
+  for (const side of [-1, 1]) {
+    const z = HALL.centerZ + side * ridgeHalfDepth;
+    tube(temple, join, [[0, HALL.floor + 6.79, z - side * 0.56], [0, HALL.floor + 6.89, z - side * 0.11], [0, HALL.floor + 7.02, z + side * 0.095]], 0.14, 12);
+  }
+}
+
 function createHall(scene, renderer) {
   const temple = new THREE.Group();
+  temple.name = '청연당';
   scene.add(temple);
+  const interior = new THREE.Group();
+  interior.name = '청연당 · 내부';
+  interior.position.y = HALL.floor - OLD_HALL_FLOOR;
+  temple.add(interior);
   const wood = woodTexture(renderer);
   const ornament = dancheongTexture(renderer);
   const mats = {
@@ -398,131 +495,193 @@ function createHall(scene, renderer) {
     wood: material(0xffffff, { map: wood, roughness: 0.9 }), pattern: material(0xe7dbac, { map: ornament, side: THREE.DoubleSide }),
     ceiling: material(0x403b30), panel: material(0x79533d)
   };
-  const walnutFloor = material(0x8c7669, { map: wood, roughness: 0.94 });
-  const walnut = material(0x553e31);
-  const ceiling = material(0x393029);
-  const plaster = material(0xc2b9a5);
-  const centerZ = -4.3;
-  box(temple, mats.lowerStone, 0, 0.13, centerZ, 24.2, 0.36, 17.45).receiveShadow = true;
-  box(temple, mats.stone, 0, 0.28, centerZ, 23.8, 0.16, 17.15).receiveShadow = true;
-  box(temple, walnutFloor, 0, 0.38, centerZ, 23.6, 0.13, 16.93).receiveShadow = true;
-  box(temple, mats.stone, 0, 0.11, 4.61, 24.0, 0.24, 0.6).receiveShadow = true;
-  box(temple, mats.lowerStone, 0, 0.04, 5.01, 24.2, 0.12, 0.32).receiveShadow = true;
-  box(temple, mats.deepRed, 0, 0.29, 4.18, 23.6, 0.16, 0.13);
-  const cols = [-11.1, -7.35, -3.66, 3.66, 7.35, 11.1];
-  const columnLocations = [
-    ...cols.map(x => [x, 3.8]), ...cols.map(x => [x, -11.19]),
-    ...[-7.45, -3.72, 0.02].flatMap(z => [[-11.1, z], [11.1, z]])
-  ];
-  const columnGeometry = new THREE.CylinderGeometry(0.86, 1, 1, 20);
-  const columnTransforms = columnLocations.map(([x, z]) => [x, 3.13, z, 0.29, 5.25, 0.29]);
-  batch(temple, columnGeometry, mats.red, columnTransforms.filter(row => row[2] === 3.8), true);
-  batch(temple, columnGeometry, walnut, columnTransforms.filter(row => row[2] !== 3.8), true);
-  const brackets = [];
-  const cores = [];
-  for (const [x, z] of columnLocations) {
-    cylinder(temple, mats.stone, x, 0.53, z, 0.40, 0.2);
-    cylinder(temple, mats.deepRed, x, 0.66, z, 0.30, 0.14);
-    cylinder(temple, mats.jade, x, 5.41, z, 0.27, 0.27);
-    for (const sign of [-1, 1]) {
-      for (let course = 0; course < 3; course++) {
-        const spread = 0.26 + course * 0.15;
-        const y = 5.68 + course * 0.22;
-        brackets.push([x + sign * spread, y, z, 0.60, 0.15, 0.48]);
-        brackets.push([x, y, z + sign * spread, 0.47, 0.16, 0.59]);
-        cores.push([x + sign * spread, y, z, 0.26, 0.19, 0.55]);
-        cores.push([x, y, z + sign * spread, 0.55, 0.19, 0.25]);
-      }
-    }
-  }
-  batch(temple, boxGeometry, mats.green, brackets);
-  batch(temple, boxGeometry, mats.jade, cores);
-  for (const z of [3.8, -11.19]) {
-    box(temple, mats.deepRed, 0, 5.99, z, 23.15, 0.58, 0.51);
-    box(temple, mats.green, 0, 6.45, z, 24.50, 0.52, 0.48);
-    for (let x = -10.8; x <= 11; x += 1.8) {
-      box(temple, mats.pattern, x, 6.42, z + 0.254, 1.77, 0.35, 0.025);
-      box(temple, mats.pattern, x, 6.42, z - 0.254, 1.77, 0.35, 0.025);
-    }
-    box(temple, mats.red, 0, 6.78, z, 25.2, 0.13, 0.61);
-  }
-  for (const x of [-11.1, 11.1]) {
-    box(temple, mats.red, x, 5.99, -3.7, 0.51, 0.58, 15.0);
-    box(temple, mats.green, x, 6.43, -3.7, 0.49, 0.54, 16.1);
-    for (let z = -10.5; z <= 3.9; z += 1.8) {
-      const panel = box(temple, mats.pattern, x, 6.43, z, 1.76, 0.35, 0.53);
-      panel.rotation.y = Math.PI / 2;
-    }
-    box(temple, plaster, x, 4.56, -3.72, 0.15, 2.34, 14.85).receiveShadow = true;
-    box(temple, walnut, x, 3.35, -3.72, 0.23, 0.16, 14.95);
-    box(temple, walnut, x, 0.56, -3.72, 0.22, 0.14, 14.95);
-  }
-  box(temple, ceiling, 0, 6.97, -3.8, 24.1, 0.16, 16.55);
-  const rafters = [];
-  const tips = [];
-  for (let x = -12.5; x <= 12.5; x += 0.31) {
-    rafters.push([x, 6.87, -4.1, 0.135, 0.15, 17.7]);
-    tips.push([x, 6.88, 4.77, 0.115, 0.09, 0.1], [x, 6.88, -13.0, 0.115, 0.09, 0.1]);
-  }
-  batch(temple, boxGeometry, walnut, rafters);
-  batch(temple, boxGeometry, mats.ivory, tips);
-  roof(temple, mats, centerZ);
-  for (const z of [-9.8, -5.6, -1.45, 2.55]) {
-    box(temple, walnut, 0, 6.73, z, 22.6, 0.22, 0.24);
-    box(temple, ceiling, 0, 6.56, z, 22.55, 0.15, 0.55);
-  }
-  for (const x of [-10.25, -8.35, -6.4, -4.5, 4.5, 6.4, 8.35, 10.25]) {
-    lattice(temple, mats, x, -11.17);
-  }
-  const mural = hallFacade(temple, mats, renderer);
-  return { temple, mats, mural };
+  const shell = {
+    walnut: material(0x443329), grain: material(0x806b5a, { map: wood, roughness: 0.87 }),
+    timber: material(0x675142), plaster: material(0xc7beab, { roughness: 0.95 }),
+    stone: material(0xccccbf, { map: speckledStone(renderer, '#858077', ['#6a665c75', '#a29a8d7c', '#77736d78']) }),
+    joints: material(0x605d56), teal: material(0x4d6359),
+  };
+  hallFoundation(temple, shell);
+  hallTimberFrame(temple, shell);
+  hallFloorboards(temple, wood);
+  const mural = hallFacade(temple, shell, renderer);
+  cheongyeondangRoof(temple);
+  return { temple, interior, mats, mural };
 }
 
-function hallFacade(temple, mats, renderer) {
-  const timber = material(0x604431);
-  const base = material(0x44463f);
-  const paper = material(0xffffff, { map: hallPaper(renderer), roughness: 0.95 });
-  const shade = material(0x8c7150);
-  const backingMap = altarMural(renderer);
-  const backing = material(0xffffff, { map: backingMap, emissive: 0x76543a, emissiveIntensity: 0.32, emissiveMap: backingMap });
-  const panes = [];
-  const panels = [];
-  const bars = [];
-  const borders = [];
+function hallFoundation(temple, shell) {
+  const center = (HALL.back + HALL.front) * 0.5;
+  const depth = HALL.front - HALL.back;
+  const foundationHalfWidth = 8.0195;
+  box(temple, shell.joints, 0, 0.47, center, foundationHalfWidth * 2, 1.02, 16.415).receiveShadow = true;
+  box(temple, shell.stone, 0, 0.105, center, 16.08, 0.21, 16.43).receiveShadow = true;
+  box(temple, shell.stone, 0, 1.02, center, 16.03, 0.21, 16.41).receiveShadow = true;
+  const stonework = [];
+  const shades = [0xb9b4a8, 0xb0aca4, 0xc5c1b5, 0xafaaa0, 0xbebdb1, 0xc3bdb2];
+  for (let row = 0; row < 3; row++) {
+    const base = 0.23 + row * 0.247;
+    for (let column = 0; column < 18; column++) {
+      const along = (column + 0.5) / 18 * depth;
+      const x = -foundationHalfWidth + (column + 0.5) * foundationHalfWidth / 9;
+      const color = shades[(column * 5 + row * 7 + Math.floor(column / 9)) % shades.length];
+      stonework.push([x, base + 0.11, HALL.back - 0.27, 0.863, 0.239, 0.08, 0, 0, color]);
+      if (Math.abs(x) > HALL.stepsHalfWidth + 0.42) stonework.push([x, base + 0.11, HALL.front + 0.27, 0.863, 0.239, 0.08, 0, 0, color]);
+      for (const side of [-1, 1]) stonework.push([side * (foundationHalfWidth - 0.025), base + 0.11, HALL.back + along, 0.09, 0.239, depth / 18 - 0.015, 0, 0, color]);
+    }
+  }
+  batch(temple, boxGeometry, shell.stone, stonework);
+  const treadDepth = (HALL.stepsEnd - HALL.front) / 6;
+  for (let step = 0; step < 6; step++) {
+    const z = HALL.front + (step + 0.5) * treadDepth;
+    const height = HALL.floor * (1 - THREE.MathUtils.smoothstep(z, HALL.front, HALL.stepsEnd));
+    box(temple, shell.stone, 0, height / 2, z, HALL.stepsHalfWidth * 2, height, treadDepth + 0.009).receiveShadow = true;
+    box(temple, shell.joints, 0, height - 0.043, z + treadDepth * 0.5, HALL.stepsHalfWidth * 1.994, Math.min(0.047, height), 0.018);
+  }
   for (const side of [-1, 1]) {
-    const center = side * 7.40;
-    box(temple, timber, center, 3.07, 3.83, 7.12, 5.25, 0.24).castShadow = true;
-    box(temple, base, center, 0.38, 4.11, 7.31, 0.31, 0.23).receiveShadow = true;
-    box(temple, mats.deepRed, center, 0.61, 4.02, 7.13, 0.23, 0.22);
-    box(temple, mats.green, center, 5.57, 4.01, 7.11, 0.18, 0.22);
-    box(temple, mats.pattern, center, 5.35, 3.988, 7.06, 0.22, 0.068);
-    for (const dx of [-2.65, -0.885, 0.885, 2.65]) {
-      const x = center + dx;
-      for (const z of [3.69, 3.972]) {
-        panes.push([x, 3.30, z, 1.53, 3.26, 0.026]);
-        panels.push([x, 1.14, z, 1.53, 0.82, 0.041]);
-        bars.push([x, 1.61, z, 1.76, 0.11, 0.085], [x, 4.99, z, 1.76, 0.11, 0.085]);
-        for (const offset of [-0.82, 0.82]) borders.push([x + offset, 2.86, z, 0.122, 4.47, 0.09]);
+    const span = 7.61 - HALL.stepsHalfWidth;
+    const x = side * (HALL.stepsHalfWidth + span * 0.5);
+    box(temple, shell.stone, x, 0.53, HALL.front + 0.169, span, 1.06, 0.51).receiveShadow = true;
+  }
+}
+
+function hallTimberFrame(temple, shell) {
+  const footing = HALL.floor;
+  const wallSide = 7.3702;
+  const shape = [
+    [0.82, 0], [0.91, 0.10], [0.99, 0.42], [1, 1.44], [0.94, 2.70], [0.84, 3.79], [0.76, 4.29],
+  ].map(([r, y]) => new THREE.Vector2(r, y));
+  const column = new THREE.LatheGeometry(shape, 20);
+  for (const { x, z, rx, rz } of HALL_PIERS) {
+    box(temple, shell.stone, x, footing + 0.061, z, rx * 2.44, 0.122, rz * 2.43);
+    const pier = mesh(temple, column, shell.grain, x, footing + 0.12, z, rx, 1, rz);
+    pier.castShadow = pier.receiveShadow = true;
+    for (let layer = 0; layer < 3; layer++) {
+      const y = footing + 4.31 + 0.17 * layer;
+      box(temple, shell.walnut, x, y, z, 0.73 + 0.25 * layer, 0.106, 0.42 + 0.11 * layer);
+      box(temple, shell.teal, x, y + 0.060, z, 0.75 + 0.25 * layer, 0.035, 0.45 + 0.11 * layer);
+      box(temple, shell.timber, x, y + 0.10, z, 0.30, 0.12, 0.82 + 0.15 * layer);
+    }
+  }
+  const center = (HALL.back + HALL.front) * 0.5;
+  const length = HALL.front - HALL.back;
+  const clerestory = [];
+  for (const side of [-1, 1]) {
+    const x = side * wallSide;
+    box(temple, shell.plaster, x, footing + 0.38, center, 0.23, 0.77, length).castShadow = true;
+    box(temple, shell.plaster, x, footing + 4.18, center, 0.18, 0.69, length).castShadow = true;
+    for (const [height, thick] of [[0.07, 0.13], [0.77, 0.13], [2.72, 0.16], [3.70, 0.21], [4.55, 0.21]]) {
+      box(temple, shell.walnut, x, footing + height, center, 0.21, thick, length + 0.24).receiveShadow = true;
+    }
+    for (let z = HALL.back + 0.28; z < HALL.front - 0.20; z += 0.274) {
+      clerestory.push([x, footing + 3.19, z, 0.12, 0.93, 0.047]);
+    }
+    for (const y of [2.94, 3.18, 3.42]) {
+      clerestory.push([x, footing + y, center, 0.145, 0.048, length - 0.08]);
+    }
+    for (const z of [-11.95, -7.75, -3.55, 0.65, 3.1525]) {
+      box(temple, shell.timber, x, footing + 1.81, z, 0.25, 2.08, 0.18).castShadow = true;
+    }
+  }
+  batch(temple, boxGeometry, shell.timber, clerestory);
+  box(temple, shell.plaster, 0, footing + 2.58, -12.776, 15.394, 5.217, 0.224).castShadow = true;
+  const rearFraming = [];
+  for (const x of [-6.95, -3.42, 0, 3.42, 6.95]) rearFraming.push([x, footing + 2.60, HALL.back - 0.041, 0.18, 5.30, 0.15]);
+  for (const h of [0.17, 0.81, 3.76, 4.58]) rearFraming.push([0, footing + h, HALL.back - 0.040, 15.5, 0.21, 0.18]);
+  batch(temple, boxGeometry, shell.walnut, rearFraming);
+
+  const underside = material(0x372b25);
+  const ceiling = 5.84;
+  box(temple, underside, 0, ceiling + 0.068, center, 16.22, 0.115, 16.72);
+  const rafters = [];
+  for (let x = -8.40; x < 8.45; x += 0.285) rafters.push([x, ceiling - 0.042, center, 0.086, 0.105, 17.26]);
+  for (const z of [-10.5, -6.1, -1.6, 2.77]) {
+    box(temple, shell.walnut, 0, ceiling - 0.15, z, 15.58, 0.19, 0.31);
+    box(temple, shell.timber, 0, ceiling - 0.205, z, 14.84, 0.08, 0.355);
+  }
+  batch(temple, boxGeometry, shell.walnut, rafters);
+}
+
+function hallFloorboards(temple, wood) {
+  const tint = material(0x997760, { map: wood, roughness: 0.94 });
+  const rail = material(0x4d392e);
+  const colors = [0xe1d4c6, 0xc9bdb3, 0xe8d6c7, 0xd5c4b7, 0xc9b8a9];
+  const span = 15.48;
+  const depth = HALL.front - HALL.back - 0.10;
+  const bays = 3;
+  const courses = 4;
+  const boards = 13;
+  const rows = [];
+  const rails = [];
+  for (let a = 0; a < bays; a++) {
+    for (let b = 0; b < courses; b++) {
+      const z = HALL.back + 0.05 + (b + 0.5) * depth / courses;
+      for (let i = 0; i < boards; i++) {
+        const x = -span / 2 + (a + (i + 0.5) / boards) * span / bays;
+        const color = colors[(a * 5 + b * 7 + i * 3 + Math.floor(i / 4)) % colors.length];
+        rows.push([x, HALL.floor - 0.066, z, span / (bays * boards) - 0.008, 0.132, depth / courses - 0.075, 0, 0, color]);
       }
     }
   }
-  batch(temple, boxGeometry, paper, panes);
-  batch(temple, boxGeometry, shade, panels);
-  batch(temple, boxGeometry, mats.deepRed, bars);
-  batch(temple, boxGeometry, timber, borders);
-  box(temple, mats.dark, 0, 3.48, -10.73, 14.62, 6.19, 0.18);
-  box(temple, backing, 0, 3.48, -10.626, 14.4, 6.0, 0.035);
-  return backing;
+  for (let i = 0; i <= bays; i++) rails.push([(i / bays - 0.5) * span, HALL.floor - 0.047, (HALL.front + HALL.back) / 2, 0.100, 0.102, depth]);
+  for (let i = 0; i <= courses; i++) rails.push([0, HALL.floor - 0.047, HALL.back + 0.05 + i / courses * depth, span, 0.102, 0.100]);
+  batch(temple, boxGeometry, tint, rows, true);
+  batch(temple, boxGeometry, rail, rails).receiveShadow = true;
 }
 
-function lattice(parent, mats, x, z) {
-  box(parent, mats.deepRed, x, 2.49, z, 1.8, 4.0, 0.16);
-  box(parent, mats.panel, x, 2.52, z + 0.088, 1.60, 3.76, 0.025);
-  box(parent, mats.ivory, x, 3.2, z + 0.105, 1.48, 2.15, 0.02);
-  for (let i = -3; i <= 3; i++) box(parent, mats.green, x + i * 0.214, 3.2, z + 0.138, 0.041, 2.19, 0.041);
-  for (let i = -5; i <= 5; i++) box(parent, mats.green, x, 3.2 + i * 0.188, z + 0.138, 1.52, 0.036, 0.039);
-  box(parent, mats.gold, x, 2.05, z + 0.16, 1.55, 0.056, 0.036);
-  box(parent, mats.deepRed, x, 1.42, z + 0.14, 1.38, 0.84, 0.06);
+function hallFacade(temple, shell, renderer) {
+  const front = 3.17;
+  const footing = HALL.floor;
+  const paper = material(0xffffff, { map: hallPaper(renderer), roughness: 0.95 });
+  const bronze = material(0x9a7e50, { metalness: 0.35 });
+  const redwood = material(0x554032);
+  for (const side of [-1, 1]) {
+    const x = side * 4.773;
+    const panel = box(temple, shell.plaster, x, footing + 1.65, front - 0.062, 4.558, 3.30, 0.112);
+    panel.castShadow = panel.receiveShadow = true;
+    for (const offset of [-1.0664, 1.0664]) {
+      const doorX = x + offset;
+      box(temple, redwood, doorX, footing + 1.52, front + 0.06, 2.102, 2.642, 0.084).castShadow = true;
+      for (const approach of [-1, 1]) {
+        const z = front + (approach < 0 ? -0.132 : 0.128);
+        box(temple, paper, doorX, footing + 1.972, z, 1.832, 1.461, 0.037);
+        box(temple, shell.walnut, doorX, footing + 1.232, z, 1.849, 0.061, 0.073);
+        box(temple, shell.grain, doorX, footing + 0.74, z, 1.84, 0.91, 0.044);
+        box(temple, bronze, doorX - Math.sign(offset) * 0.787, footing + 1.058, z + approach * 0.035, 0.044, 0.17, 0.048);
+      }
+    }
+  }
+  box(temple, shell.plaster, 0, footing + 4.02, front - 0.036, 14.55, 1.28, 0.12).castShadow = true;
+  for (const y of [3.316, 4.144, 4.662]) {
+    box(temple, shell.walnut, 0, footing + y, front + 0.043, 14.62, 0.132, 0.149);
+    box(temple, shell.teal, 0, footing + y + 0.077, front + 0.071, 14.62, 0.024, 0.108);
+  }
+  const plaqueMap = texture(renderer, 1024, 256, (ctx, width, height) => {
+    ctx.fillStyle = '#2c372f';
+    ctx.fillRect(0, 0, width, height);
+    ctx.lineWidth = 5;
+    ctx.strokeStyle = '#b3a17b';
+    ctx.strokeRect(15, 15, width - 30, height - 30);
+    ctx.fillStyle = '#d2bc86';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '600 151px "Batang", "Noto Serif CJK KR", serif';
+    ctx.fillText('堂緣淸', width / 2, 118, width - 130);
+    ctx.font = '36px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.fillText('청연당', width / 2, 214);
+  });
+  const plaqueY = footing + 3.7666;
+  box(temple, shell.walnut, 0, plaqueY, 3.185, 2.967, 0.693, 0.109);
+  const plaque = mesh(temple, new THREE.PlaneGeometry(2.8595, 0.6142), material(0xffffff, { map: plaqueMap }), 0, plaqueY, 3.244, 1, 1, 1);
+  plaque.name = '청연당 · 淸緣堂 현판';
+
+  const backingMap = altarMural(renderer);
+  const mural = material(0xffffff, { map: backingMap, emissive: 0x76543a, emissiveIntensity: 0.32, emissiveMap: backingMap });
+  const muralHeight = 4.61;
+  const muralWidth = 13.38;
+  const muralY = footing + muralHeight / 2 + 0.025;
+  box(temple, shell.walnut, 0, muralY, HALL_ALTAR.muralZ + 0.036, muralWidth + 0.15, muralHeight + 0.07, 0.115);
+  box(temple, mural, 0, muralY, HALL_ALTAR.muralZ + 0.10, muralWidth, muralHeight, 0.027).name = '청연당 · 후불벽화';
+  return mural;
 }
 
 function cushionGeometry() {

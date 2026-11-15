@@ -1,7 +1,7 @@
 import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
 import {
-  BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS,
+  BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS, inHall,
   INCENSE_APPROACH, INCENSE_EXIT, INCENSE_HOLD_END, INCENSE_HOLD_START, INCENSE_PLANT_DELAY, INCENSE_SEQUENCE_DURATION,
 } from './hall-layout.mjs';
 import { createPracticeVisual } from './practice.mjs';
@@ -389,7 +389,7 @@ function updateBell(next) {
   bellAudioTimer = setTimeout(() => {
     const distance = Math.hypot(player.x - BELL_CENTER.x, player.z - BELL_CENTER.z);
     if (distance >= BELL_HEARING_DISTANCE) return;
-    const indoors = Math.abs(player.x) <= 11.1 && player.z > -11.19 && player.z < 3.48;
+    const indoors = inHall(player.x, player.z);
     audio.playVillageBell(distance, indoors);
   }, Math.max(0, ring.impactAt - now));
 }
@@ -672,7 +672,7 @@ function showMap() {
   const map = world.captureMap?.();
   const landmarks = {
     entrance: { ...(world.gatePosition ?? point('entrance')), y: .4 },
-    hall: { ...world.hallEntrance, y: 1.5 },
+    hall: { ...point('hall'), y: 1.5 },
     trail: { ...point('trail'), y: 2.6 },
     pond: { ...POND_CENTER, y: POND_CENTER.height },
     river: world.riverBridges?.at(-1),
@@ -893,14 +893,12 @@ function bow() {
     if (bowSession.phase !== 'finish') { stopBowing(); stopTravel(); }
     return;
   }
+  if (connected !== 'online') { status('연결되면 방석을 찾을 수 있어요.'); return; }
   closePractice();
   stopTravel();
   greetUntil = 0;
   player.action = 'idle';
-  const entrance = world.hallEntrance;
-  const outside = entrance && (player.z >= 3.48 || player.z < -11.19 || Math.abs(player.x) > 11.1);
-  const approaching = outside && Math.hypot(player.x - entrance.x, player.z - entrance.z) > 1.3 && routeTo(entrance);
-  bowSession = { phase: approaching ? 'entrance' : 'search', retryAt: 0 };
+  bowSession = { phase: 'search', retryAt: 0 };
   byId('bow').setAttribute('aria-pressed', true);
   byId('bow-text').textContent = '멈추기';
 }
@@ -915,15 +913,17 @@ function startBowCycle(session, now) {
 function advanceBow(now) {
   const session = bowSession;
   if (!session) return;
-  if (session.phase === 'entrance' && !target) {
-    stopBowing();
-    status('청연당 안에서 빈 방석을 찾아 절할 수 있어요.');
-  } else if (session.phase === 'search' && now >= session.retryAt) {
+  if (session.phase === 'search' && !target && now >= session.retryAt) {
     const candidates = (world.cushions ?? CUSHIONS).filter(seatAvailable).sort((a, b) =>
       Math.hypot(player.x - a.x, player.z - a.z) - Math.hypot(player.x - b.x, player.z - b.z));
     const cushion = candidates.find((seat) => routeTo(seat));
     if (!cushion) {
-      if (!session.retryAt) status('빈 방석이 나면 절을 시작할게요.');
+      if (candidates.length) {
+        stopBowing();
+        status('빈 방석을 찾지 못했어요. 둘러보다 다시 눌러주세요.');
+        return;
+      }
+      if (!session.retryAt) status('둘러보며 기다리거나 멈출 수 있어요.');
       session.retryAt = now + 600;
       return;
     }
@@ -942,6 +942,9 @@ function advanceBow(now) {
     player.x = cushion.x;
     player.z = cushion.z;
     player.angle = Math.PI;
+    session.phase = 'settle';
+    session.settledAt = now + 400;
+  } else if (session.phase === 'settle' && now >= session.settledAt) {
     startBowCycle(session, now);
   } else if (session.phase === 'greeting' && now >= greetUntil) {
     startBowCycle(session, now);
@@ -1103,8 +1106,8 @@ function nearbyPlace() {
   const resting = pondBenchForSeat(player.seat);
   const bench = resting ?? POND_BENCHES.find((item) => Math.hypot(player.x - item.x, player.z - item.z) < 2.45);
   const pondAction = bench ? { id: 'pond-bench', bench, label: resting ? '일어나기' : '앉아 쉬기' } : undefined;
-  const available = [coffeeCounter, point('hall')];
-  const cushion = world?.nearestCushion?.(player.x, player.z);
+  const available = [coffeeCounter];
+  const cushion = inHall(player.x, player.z) ? world.nearestCushion?.(player.x, player.z) : undefined;
   const station = workState && workStations()
     .filter((point) => point.action !== 'deliver' || workState.holding)
     .map((point) => ({ ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) }))
@@ -1235,7 +1238,11 @@ function animate(now) {
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
   if (usingIncense() || pondSeatById(player.seat)) dx = dz = 0;
-  if (dx || dz) { stopPagoda(); stopTravel(); stopBowing(); }
+  if (dx || dz) {
+    stopPagoda();
+    stopTravel();
+    if (bowSession?.phase !== 'search') stopBowing();
+  }
   else if (target) {
     dx = target.x - player.x;
     dz = target.z - player.z;
