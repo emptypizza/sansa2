@@ -1,7 +1,7 @@
 const UPDATE_INTERVAL = 90;
 const resume = Array.from(crypto.getRandomValues(new Uint8Array(16)), (value) => value.toString(16).padStart(2, '0')).join('');
 
-export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onCafe, onWork, onIncense, onBell }) {
+export function connectPresence({ id, room, instance, region, onPeers, onStatus, onOccupancy, onSeatRejected, onSeatAccepted, onCafe, onWork, onIncense, onBell }) {
   const query = new URLSearchParams({ id, resume });
   if (room !== undefined) query.set('room', room);
   if (instance !== undefined) query.set('instance', instance);
@@ -55,6 +55,8 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
       if (response.status === 409 && session === token && player.seat === latestPlayer?.seat) {
         const data = await response.json();
         if (data.seat === latestPlayer?.seat) onSeatRejected?.(data.seat);
+      } else if (response.status === 204 && session === token && player.seat !== null && player.seat === latestPlayer?.seat) {
+        onSeatAccepted?.(player.seat);
       } else if (response.status >= 500 && session === token) {
         pending = true;
         delay = 500;

@@ -12,6 +12,7 @@ import {
 import { prayerWindow } from './public/prayer-schedule.mjs';
 import { WORK_DROP, WORK_GOAL, WORK_HAT, WORK_PICKUP, WORK_REACH } from './public/work-layout.mjs';
 import { BELL_APPROACH, BELL_COOLDOWN, BELL_IMPACT_DELAY, BELL_REACH } from './public/outdoor-rituals.mjs';
+import { pondSeatById } from './public/pond-layout.mjs';
 
 const publicDirectory = fileURLToPath(new URL('./public', import.meta.url));
 const mediaTypes = {
@@ -412,11 +413,13 @@ async function updatePresence(request, response) {
   const state = await readJSON(request, response);
   if (!state) return;
   const { x, z, angle = 0, action = 'idle', seat = null, bows } = state;
+  const pondSeat = Number.isInteger(seat) && pondSeatById(seat);
   const validCoordinate = (value) => Number.isFinite(value) && Math.abs(value) <= 10_000;
   if (![x, z].every(validCoordinate) || !Number.isFinite(angle) ||
       typeof action !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(action) ||
       (bows !== undefined && (!Number.isSafeInteger(bows) || bows < 0)) ||
-      (seat !== null && (!Number.isInteger(seat) || !CUSHIONS[seat]))) {
+      (seat !== null && (!Number.isInteger(seat) || (!CUSHIONS[seat] && !pondSeat))) ||
+      (pondSeat && ((action !== 'sit' && action !== 'sip-sit') || Math.hypot(x - pondSeat.x, z - pondSeat.z) > .40))) {
     response.writeHead(400).end();
     return;
   }
@@ -427,7 +430,7 @@ async function updatePresence(request, response) {
   }
 
   const taken = seat !== null && [...connection.channel.clients].some((other) => other !== connection && other.player?.seat === seat);
-  connection.player = { id: connection.id, x, z, angle, action, seat: taken ? (connection.player?.seat ?? null) : seat };
+  connection.player = { id: connection.id, x, z, angle, action: taken && pondSeat ? 'idle' : action, seat: taken ? (connection.player?.seat ?? null) : seat };
   accountForBows(connection, connection.player, taken ? undefined : bows, performance.now());
   schedulePeers(connection.channel);
   if (taken) {

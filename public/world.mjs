@@ -3,6 +3,9 @@ import { BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CUSHION_COLUMNS, CUSHION_ROWS,
 import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 import { BELL_PAVILION, BELL_APPROACH, BELL_REACH, PAGODA, PAGODA_APPROACH, PAGODA_BOW_DURATION } from './outdoor-rituals.mjs';
 import { buildAutumnFoliage } from './autumn-foliage.mjs';
+import { POND_BENCHES, POND_CENTER, POND_DESTINATION, pondAllowsWalking, pondBenchForSeat, pondFloorHeight, nearPondWater } from './pond-layout.mjs';
+import { createPonds } from './pond-scene.mjs';
+import { VILLAGE_LAYOUT_OFFSET, RIVER_START_Z, RIVER_END_Z, RIVER_BANK_WIDTH, RIVER_BRIDGES, RIVER_APPROACH, riverSection, riverDistance, isRiverBlocked, riverTerrainHeight, riverBridgeHeight, riverWalkHeight, riverCrossingWaypoints } from './river-layout.mjs';
 
 const TAU = Math.PI * 2;
 const BOW_PREPARE_END = 550 / BOW_ACTION_DURATION;
@@ -589,15 +592,15 @@ const GATE_X = 2.8;
 const GATE_Z = 22.0;
 const GATE_POST_SPAN = 2.6;
 const ENTRY = { x: -2.04, z: 25.8 };
-const EXTERIOR_BOUNDS = { minX: -29, maxX: 24, minZ: -38, maxZ: 36 };
+const EXTERIOR_BOUNDS = { minX: -63.8, maxX: 66.2, minZ: -82.95, maxZ: 37.05 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
 const DESTINATIONS = {
   entrance: ENTRY,
   hall: { x: 0, z: -3.89 },
   cafe: { x: CAFE_PICKUP.x, z: CAFE_PICKUP.z },
-  trail: { x: -15.07, z: -2.6 },
-  pond: { x: 16.8, z: -8.16 },
-  river: { x: -19.65, z: -15.6 },
+  trail: { x: -15 + VILLAGE_LAYOUT_OFFSET.x, z: -52 + VILLAGE_LAYOUT_OFFSET.z },
+  pond: POND_DESTINATION,
+  river: RIVER_APPROACH,
   bamboo: { x: -18.7, z: -8.3 },
   persimmon: { x: 17.35, z: -1.3 },
   bell: { x: BELL_APPROACH.x, z: BELL_APPROACH.z },
@@ -633,8 +636,7 @@ function isWalkable(x, z, bounds) {
   if (withinRect(x, z, 11.11, 13.06, -0.16, 1.69)) return false;
   if (withinRect(x, z, WORK_BLOCK.x - 7.43, WORK_BLOCK.x + 7.43, -27.74, -27.02)) return false;
   if (withinRect(x, z, WORK_BLOCK.x - 4.85, WORK_BLOCK.x + 4.85, -35.0, -28.85)) return false;
-  if (withinEllipse(x, z, 17.65, -12.75, 4.95, 4.42)) return false;
-  if (withinEllipse(x, z, -24.54, -16.5, 4.29, 10.28)) return false;
+  if (!pondAllowsWalking(x, z) || isRiverBlocked(x, z)) return false;
   return !FIXED_POSTS.some(([px, pz]) => Math.pow(px - x, 2) + Math.pow(pz - z, 2) < 0.52 * 0.52);
 }
 
@@ -748,6 +750,23 @@ function plotRoute(from, destination, bounds) {
     i = farthest;
   }
   return route;
+}
+
+function plotOutdoorRoute(from, destination, bounds) {
+  const goal = chooseRouteTarget(from, destination, bounds);
+  if (!goal) return [];
+  if (clearWalkLine(from, goal, bounds)) return [goal];
+  const crossings = riverCrossingWaypoints(from, goal);
+  if (!crossings.length) return plotRoute(from, goal, bounds);
+  const waypoints = [];
+  let start = from;
+  for (const point of [...crossings, goal]) {
+    const leg = plotRoute(start, point, bounds);
+    if (!leg.length) return plotRoute(from, goal, bounds);
+    waypoints.push(...leg);
+    start = leg.at(-1);
+  }
+  return waypoints;
 }
 
 function createCushions(temple) {
@@ -1169,6 +1188,59 @@ function entryFlagstones(scene, renderer) {
   road.receiveShadow = true;
 }
 
+function outdoorGroundHeight(x, z, base = 0) {
+  const height = riverTerrainHeight(x, z, base);
+  // Keep the low confluence banks below the continuous pond surface.
+  if (height > base && nearPondWater(x, z, 1.85)) return base;
+  const north = RIVER_BRIDGES[0];
+  const approach = Math.abs(x - north.x) - north.halfLength;
+  const edge = Math.abs(z - north.z) - north.halfWidth;
+  if (approach >= 0.80 || edge >= 0.76) return height;
+  const grade = 1 - Math.max(THREE.MathUtils.smoothstep(approach, 0.12, 0.80), THREE.MathUtils.smoothstep(edge, 0.20, 0.76));
+  const deck = riverBridgeHeight(north, x, z);
+  return height - Math.max(0, height - deck + 0.035) * grade;
+}
+
+function landscapeTerrain() {
+  const positions = [];
+  const uv = [];
+  const indices = [];
+  const stations = [-135, -118, -102, RIVER_START_Z - 0.015];
+  const intervals = Math.ceil((RIVER_END_Z - RIVER_START_Z) / 0.31);
+  for (let i = 0; i <= intervals; i++) stations.push(THREE.MathUtils.lerp(RIVER_START_Z, RIVER_END_Z, i / intervals));
+  stations.push(RIVER_END_Z + 0.015, 38, 57, 76);
+  const outerBank = Array.from({ length: 23 }, (_, i) => THREE.MathUtils.lerp(-9.2, -1.65, i / 22));
+  const bankOffsets = [...outerBank, -1.30, -0.99, -0.77, -0.54, -0.32, -0.12, 0.04, 0.33, 0.63];
+  const rowWidth = bankOffsets.length * 2 + 3;
+  stations.forEach((z, row) => {
+    const section = riverSection(z);
+    const left = bankOffsets.map(offset => section.x - section.halfWidth + offset);
+    const right = bankOffsets.map(offset => section.x + section.halfWidth - offset).reverse();
+    const points = [-110, ...left, section.x, ...right, 118];
+    points.forEach((x, col) => {
+      positions.push(x, outdoorGroundHeight(x, z) - 0.045, z);
+      uv.push((x + 75) / 150, (75 - z) / 150);
+      if (!(row && col)) return;
+      const a = row * rowWidth + col;
+      indices.push(a - rowWidth - 1, a - 1, a - rowWidth, a - rowWidth, a - 1, a);
+    });
+  });
+  const ground = new THREE.BufferGeometry();
+  ground.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  ground.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  ground.setIndex(indices);
+  ground.computeVertexNormals();
+  return ground;
+}
+
+function clearWaterScenery(x, z, margin) {
+  return nearPondWater(x, z, margin) || riverDistance(x, z) < RIVER_BANK_WIDTH + margin;
+}
+
+function nearShelterCanopy(x, z) {
+  return withinEllipse(x, z, POND_CENTER.x, POND_CENTER.z, 12.1, 11.75);
+}
+
 function landscape(scene, renderer) {
   const terrainRandom = randomGenerator(1307);
   const groundMap = texture(renderer, 256, 256, (ctx, width, height) => {
@@ -1180,8 +1252,8 @@ function landscape(scene, renderer) {
       ctx.fillRect(terrainRandom() * width, terrainRandom() * height, 1 + terrainRandom() * 7, 1 + terrainRandom() * 3);
     }
   }, 40, 40);
-  const floor = mesh(scene, new THREE.PlaneGeometry(150, 150), material(0xffffff, { map: groundMap }), 0, -0.045, 0, 1, 1, 1);
-  floor.rotation.x = -Math.PI / 2;
+  const floor = mesh(scene, landscapeTerrain(), material(0xffffff, { map: groundMap }), 0, 0, 0, 1, 1, 1);
+  floor.name = '산사 지형';
   floor.receiveShadow = true;
   dustyVerge(scene, renderer);
   entryFlagstones(scene, renderer);
@@ -1200,6 +1272,8 @@ function landscape(scene, renderer) {
     const z = i < 62 ? -12 + random() * 46 : -59 + random() * 44;
     const outerX = constructionTreeX(cafeSightlineX(woodlandX, z), z);
     const x = inRitualYard(outerX, z) ? Math.min(-30.5, outerX - 7.2) : outerX;
+    const crownStart = crowns.length;
+    const keepTree = !clearWaterScenery(x, z, 1.4) && !nearShelterCanopy(x, z);
     const h = 3.5 + random() * 7.5;
     const color = crownColors[i % crownColors.length];
     trunks.push([x, h * 0.43, z, 0.09 + h * 0.017, h * 0.86, 0.09 + h * 0.017, random() * TAU, (random() - 0.5) * 0.23, i % 3 ? 0x594d3c : 0x72644d]);
@@ -1216,6 +1290,10 @@ function landscape(scene, renderer) {
         crowns.push([x + Math.cos(angle) * spread, h * (0.68 + layer * 0.054), z + Math.sin(angle) * spread, width * 1.20, width * (0.65 + random() * 0.51), width, random() * TAU, (random() - 0.5) * 0.65, layer % 3 ? color : crownColors[(i + 1) % crownColors.length]]);
       }
     }
+    if (!keepTree) {
+      trunks.pop();
+      crowns.length = crownStart;
+    }
   }
   for (let i = 0; i < 260; i++) {
     const x = (i % 2 ? 1 : -1) * (12.8 + random() * 29);
@@ -1223,7 +1301,7 @@ function landscape(scene, renderer) {
     const width = 0.15 + random() * 1.08;
     const stone = i % 5 === 0 ? [x, width * 0.22, z, width, width * 0.48, width * 0.77, random() * TAU, (random() - 0.5) * 0.52, rockColors[i % rockColors.length]] : null;
     const shrub = [x, width * 0.27, z, width, width * (0.42 + random() * 0.50), width * 0.84, random() * TAU, (random() - 0.5) * 0.35, crownColors[i % crownColors.length]];
-    if (inCafeApron(x, z) || inRitualYard(x, z)) continue;
+    if (inCafeApron(x, z) || inRitualYard(x, z) || nearShelterCanopy(x, z) || clearWaterScenery(x, z, 0.65)) continue;
     if (stone) rocks.push(stone);
     shrubs.push(shrub);
   }
@@ -1233,7 +1311,7 @@ function landscape(scene, renderer) {
     const height = 0.055 + random() * 0.28;
     for (let blade = -1; blade <= 1; blade++) {
       const tuft = [x + blade * 0.05, height * 0.47, z + random() * 0.075, 0.022 + random() * 0.025, height, 0.028, random() * TAU, blade * 0.30, grassColors[i % grassColors.length]];
-      if (!inCafeApron(x, z) && !inRitualYard(x, z)) grasses.push(tuft);
+      if (!inCafeApron(x, z) && !inRitualYard(x, z) && !clearWaterScenery(tuft[0], tuft[2], 0.37)) grasses.push(tuft);
     }
   }
   batch(scene, new THREE.CylinderGeometry(0.37, 1, 1, 7), material(0xffffff), trunks);
@@ -1247,11 +1325,268 @@ function landscape(scene, renderer) {
     for (let i = 0; i < 13; i++) {
       const z = -4.0 + i * 1.78;
       const x = sign * (12.9 + Math.sin(i * 0.64) * 0.23);
-      if (inCafeApron(x, z) || inRitualYard(x, z)) continue;
+      if (inCafeApron(x, z) || inRitualYard(x, z) || clearWaterScenery(x, z, 0.50)) continue;
       stacks.push([x, 0.22, z, 0.48, 0.29, 0.81, i * 0.2, 0.11, rockColors[i % rockColors.length]]);
     }
   }
   batch(scene, lowSphere, material(0xffffff), stacks);
+  return floor;
+}
+
+function riverRibbon(parent, rows, profile, surface, label) {
+  const positions = [];
+  const colors = [];
+  const uv = [];
+  const triangles = [];
+  let columns = 0;
+  rows.forEach(({ z, section }, row) => {
+    const band = profile(section, z);
+    columns = band.length;
+    band.forEach(({ x, y, z: depth = z, tint, opacity, across, along = (z - RIVER_START_Z) / 3.85 }, col) => {
+      positions.push(x, y, depth);
+      colors.push(tint.r, tint.g, tint.b, opacity);
+      uv.push(across, along);
+      if (!(row && col)) return;
+      const i = row * columns + col;
+      triangles.push(i - columns - 1, i - 1, i - columns, i - columns, i - 1, i);
+    });
+  });
+  const ribbon = new THREE.BufferGeometry();
+  ribbon.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  ribbon.setAttribute('color', new THREE.Float32BufferAttribute(colors, 4));
+  ribbon.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  ribbon.setIndex(triangles);
+  ribbon.computeVertexNormals();
+  const layer = mesh(parent, ribbon, surface, 0, 0, 0, 1, 1, 1);
+  layer.name = label;
+  layer.receiveShadow = true;
+  return layer;
+}
+
+function flowingRiverMap(renderer) {
+  return texture(renderer, 256, 512, (ctx, width, height) => {
+    const random = randomGenerator(38173);
+    ctx.fillStyle = '#91b3af';
+    ctx.fillRect(0, 0, width, height);
+    for (let i = 0; i < 410; i++) {
+      const x = random() * width;
+      const y = random() * height;
+      const long = 5 + random() * 38;
+      const narrow = 0.45 + random() * 1.35;
+      ctx.lineWidth = narrow;
+      ctx.strokeStyle = ['#d5e5db4f', '#51777551', '#c0cebc50', '#698e8770', '#f0e9d243'][i % 5];
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.bezierCurveTo(x - narrow * 0.77, y + long * 0.29, x + narrow * 1.64, y + long * 0.72, x + narrow * 0.56, y + long);
+      ctx.stroke();
+    }
+  });
+}
+
+function riverBridge(parent, crossing, materials) {
+  const bridge = new THREE.Group();
+  bridge.name = `강변 나무다리 ${crossing.id}`;
+  parent.add(bridge);
+  const start = crossing.x - crossing.halfLength;
+  const end = crossing.x + crossing.halfLength;
+  const width = crossing.halfWidth + 0.055;
+  const lowZ = crossing.z - width;
+  const highZ = crossing.z + width;
+  const positions = [];
+  const uv = [];
+  const colors = [];
+  const indices = [];
+  const boards = Math.ceil((end - start) / 0.29);
+  const stride = (end - start) / boards;
+  const grain = new THREE.Color();
+  const timber = [0xb3a494, 0xa69a86, 0xbdaf9b, 0xa39887, 0xb5a793];
+  const depth = 0.115;
+  const faces = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 1, 2, 6, 1, 6, 5, 3, 0, 4, 3, 4, 7];
+  const nearEdge = [0, 1, 5, 0, 5, 4];
+  const farEdge = [2, 3, 7, 2, 7, 6];
+  const crosscuts = 8;
+  for (let i = 0; i < boards; i++) {
+    const a = start + i * stride + (i ? 0.006 : 0);
+    const b = start + (i + 1) * stride - (i < boards - 1 ? 0.006 : 0);
+    grain.setHex(timber[(i * 13 + Math.floor(i / 9)) % timber.length]);
+    for (let slice = 0; slice < crosscuts; slice++) {
+      const v0 = slice / crosscuts;
+      const v1 = (slice + 1) / crosscuts;
+      const z0 = THREE.MathUtils.lerp(lowZ, highZ, v0);
+      const z1 = THREE.MathUtils.lerp(lowZ, highZ, v1);
+      const corners = [[a, z0, 0, v0], [b, z0, 1, v0], [b, z1, 1, v1], [a, z1, 0, v1]];
+      const first = positions.length / 3;
+      for (const thickness of [0, depth]) {
+        for (const [x, z, u, v] of corners) {
+          positions.push(x, riverBridgeHeight(crossing, x, z) - thickness, z);
+          uv.push(u, v * 1.32 + ((i * 0.17) % 1));
+          colors.push(grain.r, grain.g, grain.b);
+        }
+      }
+      indices.push(...faces.map(index => first + index));
+      if (!slice) indices.push(...nearEdge.map(index => first + index));
+      if (slice === crosscuts - 1) indices.push(...farEdge.map(index => first + index));
+    }
+  }
+  const deckGeometry = new THREE.BufferGeometry();
+  deckGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  deckGeometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  deckGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  deckGeometry.setIndex(indices);
+  deckGeometry.computeVertexNormals();
+  const deck = mesh(bridge, deckGeometry, materials.planks, 0, 0, 0, 1, 1, 1);
+  deck.name = '나무다리 발판';
+  deck.receiveShadow = deck.castShadow = true;
+
+  const startRail = start + 0.52;
+  const endRail = end - 0.52;
+  for (const side of [-1, 1]) {
+    const z = crossing.z + side * (crossing.halfWidth - 0.012);
+    for (let i = 0; i < 7; i++) {
+      const x = THREE.MathUtils.lerp(startRail, endRail, i / 6);
+      const height = riverBridgeHeight(crossing, x, z);
+      box(bridge, materials.uprights, x, height + 0.395, z, 0.105, 1.04, 0.105).castShadow = true;
+      box(bridge, materials.trim, x, height + 0.92, z, 0.13, 0.042, 0.13);
+    }
+    for (const [height, radius] of [[0.83, 0.077], [0.39, 0.044], [-0.14, 0.105]]) {
+      const field = Array.from({ length: 17 }, (_, i) => {
+        const x = THREE.MathUtils.lerp(startRail - 0.19, endRail + 0.19, i / 16);
+        return [x, riverBridgeHeight(crossing, x, z) + height, z];
+      });
+      tube(bridge, height < 0 ? materials.braces : materials.uprights, field, radius, 26, 6).castShadow = true;
+    }
+  }
+  for (const direction of [-1, 1]) {
+    const x = (direction === -1 ? start : end) - direction * 0.24;
+    const floorY = riverBridgeHeight(crossing, x, crossing.z);
+    box(bridge, materials.footing, x, floorY - 0.145, crossing.z, 0.435, 0.23, width * 2.13).receiveShadow = true;
+    box(bridge, materials.footing, x - direction * 0.18, floorY - 0.223, crossing.z, 0.47, 0.105, width * 2.25);
+  }
+  return deck;
+}
+
+function createRiver(parent, renderer, mats) {
+  const grove = new THREE.Group();
+  grove.name = '동쪽 강변';
+  parent.add(grove);
+  const samples = Math.ceil((RIVER_END_Z - RIVER_START_Z) / 0.39);
+  const rows = Array.from({ length: samples + 1 }, (_, i) => {
+    const z = THREE.MathUtils.lerp(RIVER_START_Z, RIVER_END_Z, i / samples);
+    return { z, section: riverSection(z) };
+  });
+  const waterMap = flowingRiverMap(renderer);
+  const edgeColor = new THREE.Color(0x829f94);
+  const coreColor = new THREE.Color(0xb6d6d0);
+  riverRibbon(grove, rows, (section, z) => Array.from({ length: 11 }, (_, i) => {
+    const side = i / 5 - 1;
+    const width = section.halfWidth + 0.735;
+    const tint = coreColor.clone().lerp(edgeColor, Math.pow(Math.abs(side), 2.9));
+    return { x: section.x + side * width, y: section.waterY, tint, across: i / 10, opacity: 1 };
+  }), material(0x397f87, { map: waterMap, vertexColors: true, roughness: 0.30, metalness: 0.04, side: THREE.DoubleSide }), '청색 강물');
+
+  const bandMap = speckledStone(renderer, '#827a60', ['#38362d4a', '#aca07d46', '#777f6841', '#6e63434b']);
+  const bandTone = new THREE.Color(0xa8a58f);
+  const pathMap = speckledStone(renderer, '#ad9270', ['#c3a68143', '#775a444b', '#c5b19558', '#97775441']);
+  const pathTone = new THREE.Color(0xbfb298);
+  const shore = material(0xffffff, { vertexColors: true, map: bandMap, transparent: true, depthWrite: false });
+  const stroll = material(0xffffff, { vertexColors: true, map: pathMap, transparent: true, depthWrite: false });
+  for (const side of [-1, 1]) {
+    riverRibbon(grove, rows, (section, z) => {
+      const offsets = [[0.67, 0.84], [0.82, 1], [1.16, 0.90], [1.56, 0.72], [2.10, 0.33], [2.54, 0]];
+      if (side < 0) offsets.reverse();
+      return offsets.map(([outset, opacity], i) => {
+        const x = section.x + side * (section.halfWidth + outset);
+        const alpha = nearPondWater(x, z, 0.18) ? 0 : opacity;
+        return { x, y: outdoorGroundHeight(x, z) - 0.034, tint: bandTone, across: i / (offsets.length - 1), opacity: alpha };
+      });
+    }, shore, '강 어귀 흙둑');
+    riverRibbon(grove, rows, (section, z) => {
+      const half = 0.98 + Math.sin(z * 0.22 + side) * 0.18;
+      const offset = 3.12 + Math.sin(z * 0.104) * 0.31;
+      const x0 = section.x + side * (section.halfWidth + offset);
+      const softEnd = THREE.MathUtils.smoothstep(z, RIVER_START_Z + 4, RIVER_START_Z + 13) *
+        (1 - THREE.MathUtils.smoothstep(z, RIVER_END_Z - 5, RIVER_END_Z));
+      return [[-1.30, 0], [-0.80, 0.81], [0, 0.93], [0.80, 0.80], [1.30, 0]].map(([d, opacity], i) => {
+        const x = x0 + d * half;
+        const alpha = nearPondWater(x, z, 0.28) ? 0 : softEnd * opacity;
+        return { x, y: outdoorGroundHeight(x, z) - 0.027, tint: pathTone, across: i / 4, opacity: alpha };
+      });
+    }, stroll, '강변 산책길');
+  }
+
+  const stones = [];
+  const reedStems = [];
+  const fadedGranite = [0x6e736a, 0x868679, 0x8b8c7c, 0x6d765e, 0x657051, 0x9b9886];
+  const random = randomGenerator(1671);
+  const nearBridge = (x, z) => RIVER_BRIDGES.some(bridge => Math.abs(z - bridge.z) < bridge.halfWidth + 0.40 && Math.abs(x - bridge.x) < bridge.halfLength + 0.60);
+  for (let i = 3; i < rows.length - 4; i++) {
+    const { z, section } = rows[i];
+    for (const side of [-1, 1]) {
+      const x = section.x + side * (section.halfWidth + 0.78 + Math.pow(random(), 1.6) * 1.02);
+      const stoneSize = 0.155 + random() * 0.365;
+      if (nearPondWater(x, z, 0.31) || nearBridge(x, z)) continue;
+      const bankY = riverTerrainHeight(x, z);
+      if (random() < 0.63) stones.push([x, bankY - 0.045 + stoneSize * 0.15, z, stoneSize, stoneSize * 0.43, stoneSize * 0.77, random() * TAU, (random() - 0.50) * 0.46, fadedGranite[(i + (side > 0 ? 2 : 0)) % fadedGranite.length]]);
+      if (i % 17 === (side === 1 ? 2 : 4)) {
+        for (let frond = -2; frond <= 2; frond++) {
+          const h = 0.16 + random() * 0.45;
+          const xx = x + side * (0.19 + frond * 0.06);
+          reedStems.push([xx, riverTerrainHeight(xx, z) - 0.045 + h / 2, z + frond * 0.075, 0.023, h, 0.028, random() * TAU, frond * 0.15, 0x6c7651]);
+        }
+      }
+    }
+  }
+  batch(grove, lowSphere, material(0xffffff, { flatShading: true }), stones);
+  batch(grove, new THREE.ConeGeometry(1, 1, 5), material(0xffffff), reedStems);
+
+  const materials = {
+    planks: material(0x5b4033, { vertexColors: true, map: mats.wood.map, roughness: 0.92 }),
+    uprights: material(0x473229), trim: material(0x634639), braces: material(0x3d3027), footing: material(0x7f7e71, { map: bandMap }),
+  };
+  const decks = RIVER_BRIDGES.map(bridge => riverBridge(grove, bridge, materials));
+
+  const northernBridge = RIVER_BRIDGES[0].west;
+  const forestTrail = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(-26 + VILLAGE_LAYOUT_OFFSET.x, 0, -46 + VILLAGE_LAYOUT_OFFSET.z),
+    new THREE.Vector3(DESTINATIONS.trail.x, 0, DESTINATIONS.trail.z),
+    new THREE.Vector3(-6.2, 0, northernBridge.z), new THREE.Vector3(northernBridge.x, 0, northernBridge.z),
+  ]);
+  const forestRows = Array.from({ length: 115 }, (_, index) => {
+    const t = index / 114;
+    const point = forestTrail.getPointAt(t);
+    return { z: point.z, section: { point, tangent: forestTrail.getTangentAt(t), t } };
+  });
+  riverRibbon(grove, forestRows, ({ point, tangent, t }) => [-1.325, -.93, 0, .93, 1.325].map((offset, index) => {
+    const x = point.x + offset * tangent.z;
+    const z = point.z - offset * tangent.x;
+    return { x, z, y: outdoorGroundHeight(x, z) - .027, tint: pathTone, across: index / 4, along: t * 7,
+      opacity: index === 0 || index === 4 ? 0 : .89 };
+  }), stroll, '북쪽 숲길');
+
+  const trees = [];
+  const colors = ['scarlet', 'amber', 'gold', 'mixed', 'ochre', 'scarlet'];
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 15; i++) {
+      const z = -81.0 + i * 6.72 + (random() - 0.5) * 3.75;
+      const section = riverSection(z);
+      const x = section.x + side * (section.halfWidth + 6.2 + random() * 4.6);
+      if (nearPondWater(x, z, 2.4) || nearShelterCanopy(x, z) || RIVER_BRIDGES.some(crossing => Math.abs(z - crossing.z) < 3.2)) continue;
+      trees.push({ x, z, y: riverTerrainHeight(x, z) - 0.025, height: 5.4 + random() * 4, spread: 2.1 + random() * 1.3, lean: { x: (random() - 0.5) * 0.83, z: (random() - 0.5) * 0.49 }, palette: colors[i % colors.length], density: 0.57 });
+    }
+    for (let i = 0; i < 9; i++) {
+      const t = (.07 + i * .095) + random() * .055;
+      const at = forestTrail.getPointAt(t);
+      const tangent = forestTrail.getTangentAt(t);
+      const offset = side * (3.8 + random() * 3.6);
+      const x = at.x + tangent.z * offset;
+      const z = at.z - tangent.x * offset;
+      if (riverDistance(x, z) < 4.7) continue;
+      trees.push({ x, z, y: outdoorGroundHeight(x, z) - .02, height: 5.3 + random() * 3.2,
+        spread: 2.3 + random(), palette: colors[(i + 2) % colors.length], density: .76 });
+    }
+  }
+  grove.add(buildAutumnFoliage(THREE, trees, { seed: 291617, leafShadows: false }));
+  return { decks, update(time) { waterMap.offset.y = -(time * 0.027 % 1); } };
 }
 
 function mountains(parent) {
@@ -1263,6 +1598,10 @@ function mountains(parent) {
   ];
   const slopes = [[22, 0.02], [16, 0.23], [10, 0.47], [6, 0.68], [2, 0.87], [0, 1], [-10, 0.67], [-18, 0.13]];
   for (const { z, waves, tone, height } of ridges) {
+    // Move the skyline behind the extended playable valley while holding its entry-view silhouette.
+    const entryDepth = 31;
+    const distantZ = z < -80 ? -177 : z < -60 ? -157 : -145;
+    const scale = (entryDepth - distantZ) / (entryDepth - z);
     const outline = new THREE.CatmullRomCurve3(waves.map((wave, i) => new THREE.Vector3((i - 9) * 10.7, 2.2 + wave * height, z)));
     const vertices = [];
     const indices = [];
@@ -1274,7 +1613,8 @@ function mountains(parent) {
       slopes.forEach(([depth, lift], j) => {
         const cut = (Math.sin(i * 0.28 + j * 0.54) + Math.sin(i * 0.53 - j * 0.35) * 0.52) * (1 - lift) * 0.49;
         const shade = 0.79 + 0.24 * lift + Math.sin(i * 0.23 + z) * 0.050 + Math.cos(i * 0.41 + j) * 0.027;
-        vertices.push(p.x, p.y * lift + cut, p.z + depth + run * (1 - lift * 0.58));
+        vertices.push(-1.4 + (p.x + 1.4) * scale, 3.1 + (p.y * lift + cut - 3.1) * scale,
+          entryDepth + (p.z + depth + run * (1 - lift * 0.58) - entryDepth) * scale);
         colors.push(ink.r * shade, ink.g * shade, ink.b * shade);
         if (!(i && j)) return;
         const a = i * slopes.length + j;
@@ -1660,6 +2000,7 @@ function autumnMaples(parent) {
   ];
   for (const [mapleX, z, h, color] of placements) {
     const x = cafeSightlineX(mapleX, z);
+    if (clearWaterScenery(x, z, 1) || nearShelterCanopy(x, z)) continue;
     const bend = (random() - 0.5) * 0.65;
     beamBetween(parent, branches, [x, 0, z], [x + bend * 0.55, h * 0.48, z - 0.13], 0.14 + h * 0.028, branchesGeometry).castShadow = true;
     beamBetween(parent, branches, [x + bend * 0.55, h * 0.45, z - 0.13], [x + bend, h * 0.72, z - 0.27], 0.139, branchesGeometry).castShadow = true;
@@ -1685,7 +2026,7 @@ function autumnMaples(parent) {
     const tint = [0x887944, 0xb1a261, 0xb2a06f, 0x9d9055, 0xc1ae75][i % 5];
     for (let j = -1; j < 2; j++) {
       const blade = [x + j * 0.05, scale * 0.44, z + random() * 0.13, 0.013 + random() * 0.017, scale, 0.025, random() * TAU, j * 0.48, tint];
-      if (!inCafeApron(blade[0], blade[2]) && !onPagodaPaving(blade[0], blade[2])) tuft.push(blade);
+      if (!inCafeApron(blade[0], blade[2]) && !onPagodaPaving(blade[0], blade[2]) && !clearWaterScenery(blade[0], blade[2], 0.4)) tuft.push(blade);
     }
   }
   batch(parent, lowSphere, leafMaterial, leaves, true);
@@ -2063,41 +2404,11 @@ function createGardens(parent, renderer, mats) {
   parent.add(garden);
   const random = randomGenerator(6581);
   const rock = material(0xffffff, { flatShading: true });
-  const waterMap = texture(renderer, 256, 256, (ctx, width, height) => {
-    ctx.fillStyle = '#73938e';
-    ctx.fillRect(0, 0, width, height);
-    for (let i = 0; i < 280; i++) {
-      const x = random() * width;
-      const y = random() * height;
-      const extent = 3 + random() * 58;
-      ctx.strokeStyle = i % 3 ? '#bbc7ad39' : '#486b6550';
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.quadraticCurveTo(x + extent * 0.6, y + random() * 2, x + extent, y + 0.6);
-      ctx.stroke();
-    }
-  }, 2, 2);
-  const waterMat = material(0xc4d9cf, { map: waterMap, metalness: 0.23, roughness: 0.35 });
-  const pool = mesh(garden, new THREE.CircleGeometry(1, 52), waterMat, 17.65, 0.018, -12.75, 4.72, 4.25, 1);
-  pool.rotation.x = -Math.PI / 2;
-  const stream = mesh(garden, new THREE.CircleGeometry(1, 54), waterMat, -24.54, 0.019, -16.5, 4.08, 10.1, 1);
-  stream.rotation.set(-Math.PI / 2, 0, 0.21);
+  const ponds = createPonds(THREE, garden);
   const stones = [];
-  for (let i = 0; i < 43; i++) {
-    const angle = TAU * i / 43;
-    const width = 0.28 + random() * 0.23;
-    const x = 17.65 + Math.cos(angle) * 4.72 + (random() - 0.5) * 0.15;
-    const z = -12.75 + Math.sin(angle) * 4.25 + (random() - 0.5) * 0.15;
-    stones.push([x, 0.08, z, width, width * 0.66, width * 0.96, angle, 0.21, [0x626e62, 0x929786, 0x858c79][i % 3]]);
-  }
-  for (let i = 0; i < 21; i++) {
-    const z = -25.5 + i * 0.89;
-    const x = -24.3 + 3.9 * Math.sqrt(Math.max(0.07, 1 - Math.pow((z + 16.5) / 10, 2)));
-    stones.push([x, 0.10, z, 0.37 + random() * 0.18, 0.19, 0.37 + random() * 0.20, random() * TAU, 0.09, [0x687568, 0x888a7d, 0x9c9c89][i % 3]]);
-  }
   const trails = [
     [[-12.1, 7.5], [-14.3, 3.1], [-15.05, -1.9], [-18.8, -8.35], [-19.8, -15.6]],
-    [[11.05, 13.3], [13.6, 11.70], [15.4, 5.15], [16.7, -0.75], [16.8, -8.15]],
+    [[11.05, 13.3], [13.6, 11.70], [15.4, 5.15], [16.7, -0.75], [17.8, -6.4], [21.1, -8.8]],
     [[9.23, 17.20], [11.1, 16.53], [12.56, 15.88], [CAFE_PICKUP.x, CAFE_PICKUP.z]],
     [[-13.3, -10.55], [-12.9, -15.65], [-7.8, -18.5], [-4.9, -22.8], [WORK_DROP.x, WORK_DROP.z]],
     [[-12.3, -15.2], [-7.5, -15.65], [-3.1, -14.75], [WORK_HAT.x, WORK_HAT.z], [WORK_PICKUP.x, WORK_PICKUP.z]],
@@ -2109,7 +2420,7 @@ function createGardens(parent, renderer, mats) {
       const p = curve.getPoint(i / 37);
       const width = 0.22 + random() * 0.34;
       const stone = [p.x + (random() - 0.5) * 0.74, 0.019, p.z, width * 1.29, 0.055, width, random() * TAU, 0.08, [0xa6a08c, 0x91937e, 0x9b9582][i % 3]];
-      if (cafeDeckHeight(stone[0], stone[2]) === 0 && !onPagodaPaving(stone[0], stone[2])) stones.push(stone);
+      if (cafeDeckHeight(stone[0], stone[2]) === 0 && !onPagodaPaving(stone[0], stone[2]) && !nearPondWater(stone[0], stone[2])) stones.push(stone);
     }
   }
   batch(garden, lowSphere, rock, stones);
@@ -2125,8 +2436,6 @@ function createGardens(parent, renderer, mats) {
     box(bench, mats.wood, 0, 0.41, 0, 1.52, 0.11, 0.49);
     box(bench, mats.panel, 0, 0.71, -0.18, 1.52, 0.15, 0.07);
   };
-  gardenBench(15.44, -8.17, Math.PI);
-  gardenBench(-19.6, -16.45, Math.PI / 2);
   gardenBench(-14, -3.15, Math.PI / 2);
   for (const { x, z, angle } of CAFE_BENCHES) gardenBench(x, z, angle);
 
@@ -2182,7 +2491,7 @@ function createGardens(parent, renderer, mats) {
   rackTop.rotation.x = -0.11;
 
   const works = createConstruction(garden, renderer, mats);
-  return { waterMap, cafe, works };
+  return { ponds, cafe, works };
 }
 
 function avatar(scene, palette = 0xb6afa0) {
@@ -2215,8 +2524,12 @@ function avatar(scene, palette = 0xb6afa0) {
     leg.position.set(side * 0.143, 0.42, 0);
     body.add(leg);
     sphere(leg, shade, 0, -0.112, 0, 0.12, 0.21, 0.121);
-    sphere(leg, ankle, 0, -0.291, 0.015, 0.095, 0.09, 0.093);
-    sphere(leg, shoe, 0, -0.35, 0.063, 0.111, 0.069, 0.171);
+    const shin = new THREE.Group();
+    shin.position.y = -.19;
+    leg.add(shin);
+    leg.userData.shin = shin;
+    sphere(shin, ankle, 0, -.101, .015, .095, .09, .093);
+    sphere(shin, shoe, 0, -.16, .063, .111, .069, .171);
     legs.push(leg);
 
     const arm = new THREE.Group();
@@ -2299,13 +2612,15 @@ function prepareAltarScan(scan, scale, mirrored = false) {
 }
 
 function floorHeight(x, z) {
+  const waterCrossing = riverWalkHeight(x, z) ?? pondFloorHeight(x, z);
+  if (waterCrossing !== null) return waterCrossing;
   if (Math.abs(x) < 11.81 && z < 4.11 && z > -12.8) return 0.442;
   if (z < 4.93 && z > 4.11 && Math.abs(x) < 11.98) return 0.21;
   if (x > 11.83 && x < 15.76 && z > -2.14 && z < 4.40) return 0.47;
   if (Math.abs(x - BELL_PAVILION.x) < 2.58 && Math.abs(z - BELL_PAVILION.z) < 2.10) return 0.342;
   if (Math.abs(x - BELL_PAVILION.x) < 2.73 && Math.abs(z - BELL_PAVILION.z) < 2.23) return 0.212;
   if (Math.abs(x - BELL_PAVILION.x) < 2.87 && Math.abs(z - BELL_PAVILION.z) < 2.405) return 0.138;
-  return cafeDeckHeight(x, z);
+  return outdoorGroundHeight(x, z, cafeDeckHeight(x, z));
 }
 
 function normalAction(action) {
@@ -2371,7 +2686,9 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   object.phase += dt * (walking ? 7.6 + speed * 4 : 2.3);
   const stride = walking && !seated ? Math.sin(object.phase) * (0.29 + speed * 0.20) : 0;
   const sit = bowing ? 0 : object.pose;
-  const benchHeight = seated && CAFE_BENCHES.some(bench => Math.hypot(input.x - bench.x, input.z - bench.z) < 0.26) ? 0.16 : 0;
+  const pondSit = pondBenchForSeat(input.seat) ? sit : 0;
+  const benchHeight = seated ? (pondSit ? .24
+    : CAFE_BENCHES.some(bench => Math.hypot(input.x - bench.x, input.z - bench.z) < .26) ? .16 : 0) : 0;
   const breathing = bowing ? 0 : Math.sin(time * 2.1) * 0.009;
   body.position.y = (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean - 0.17 * incenseReach + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
   torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean + 0.47 * incenseBow + 0.55 * incenseReach + 0.18 * incenseSalute + 0.5 * pagodaLean;
@@ -2381,9 +2698,10 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   head.rotation.z = dancing ? Math.cos(time * 5) * 0.14 : 0;
   for (let i = 0; i < 2; i++) {
     const sign = i ? 1 : -1;
-    legs[i].rotation.x = sign * stride - 0.91 * sit + 1.28 * object.kneel;
-    legs[i].rotation.z = sign * (0.43 * sit + 0.22 * object.kneel);
-    arms[i].rotation.x = -sign * stride * 0.66 - 1.19 * object.hands - 0.62 * object.lean;
+    legs[i].rotation.x = sign * stride - .91 * sit - .41 * pondSit + 1.28 * object.kneel;
+    legs[i].rotation.z = sign * (.43 * sit - .36 * pondSit + .22 * object.kneel);
+    legs[i].userData.shin.rotation.x = 1.28 * pondSit;
+    arms[i].rotation.x = -sign * stride * .66 - 1.19 * object.hands - .62 * object.lean - .38 * pondSit;
     arms[i].rotation.z = sign * (0.12 - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
   }
   object.sip = THREE.MathUtils.lerp(object.sip, sipping ? 1 : 0, 1 - Math.exp(-10 * dt));
@@ -2433,6 +2751,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   scene.background = new THREE.Color(0x8caac0);
   scene.fog = new THREE.FogExp2(0xd8ddcb, 0.012);
   const sky = gradientSky(renderer);
+  sky.renderOrder = -1000;
+  sky.material.depthTest = sky.material.depthWrite = false;
   scene.add(sky);
   scene.add(new THREE.HemisphereLight(0xe1ecf0, 0x89806a, 2.13));
   const sunlight = new THREE.DirectionalLight(0xffe2b6, 2.08);
@@ -2449,7 +2769,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   rim.position.set(0, 4, -11);
   scene.add(rim);
 
-  landscape(scene, renderer);
+  const terrain = landscape(scene, renderer);
   mountains(scene);
   const { temple, mats, mural } = createHall(scene, renderer);
   createCushions(temple);
@@ -2465,7 +2785,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   sidePavilion(outdoors, mats);
   entryFoliage(outdoors);
   autumnMaples(outdoors);
-  const { waterMap, cafe, works } = createGardens(outdoors, renderer, mats);
+  const river = createRiver(outdoors, renderer, mats);
+  const { ponds, cafe, works } = createGardens(outdoors, renderer, mats);
   let disposed = false;
   new THREE.TextureLoader().load(new URL('./assets/hall-mural.jpg', import.meta.url).href, map => {
     if (disposed) { map.dispose(); return; }
@@ -2500,7 +2821,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     });
   });
 
-  const camera = new THREE.PerspectiveCamera(53, 1, 0.12, 147);
+  const camera = new THREE.PerspectiveCamera(53, 1, 0.12, 280);
   const local = avatar(scene, 0xacada8);
   const others = new Map();
   const target = new THREE.Vector3(0, 1.6, 4.9);
@@ -2526,14 +2847,20 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     ['incense', 0, 0.69, INCENSE_STAND_Z, 2.50, 0.53, 0.78],
     ['support', OFFERTORY.x, 0.76, OFFERTORY.z, 0.78, 0.59, 0.69],
   ]);
+  const pondSeats = stationPickAreas(POND_BENCHES.flatMap(({ slots }) => slots.map(({ id, x, z, angle }) => [
+    id, x, .62, z, .86 + .29 * Math.abs(Math.cos(angle)), .93, .86 + .29 * Math.abs(Math.sin(angle)),
+  ])));
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
   const cafeFloor = new THREE.Plane(UP, -CAFE_DECK_HEIGHT);
   const bellFloor = new THREE.Plane(UP, -0.342);
+  const pondFloor = new THREE.Plane(UP, 0);
   let width = 0;
   let height = 0;
   let time = 0;
   let bellStarted = -Infinity;
+  let pondView;
+  let pondViewAmount = 0;
   let yaw = 0;
   let viewYaw = 0;
   let elevation = 0.18;
@@ -2551,6 +2878,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     viewYaw = 0;
     elevation = exterior ? 0.18 : 0.36;
     distance = exterior ? 10.5 : 9.3;
+    pondView = undefined;
+    pondViewAmount = 0;
     first = true;
   }
   setRoom(room);
@@ -2572,7 +2901,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     time += dt;
     animateBell(bell, time - bellStarted);
     for (const offering of offeredIncense) if (offering.stick.visible) offering.smoke.material.uniforms.clock.value = time;
-    waterMap.offset.set(time * 0.006, time * 0.004);
+    ponds.update(time);
+    river.update(time);
     cafe.cat.tail.rotation.y = Math.sin(time * 1.24) * 0.20;
     cafe.cat.head.rotation.y = Math.sin(time * 0.62) * 0.13;
     stepAvatar(works.worker, works.shift, dt, time, true);
@@ -2601,7 +2931,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     const follow = first ? 1 : 1 - Math.exp(-5.5 * dt);
     const entranceDistance = Math.hypot(player.x - ENTRY.x, player.z - ENTRY.z);
     const entranceFocus = exterior ? 1 - THREE.MathUtils.smoothstep(entranceDistance, 1.5, 8.9) : 0;
-    const fov = THREE.MathUtils.lerp(camera.aspect < 1 ? 62 : 53, 64, entranceFocus);
+    const fov = THREE.MathUtils.lerp(camera.aspect < 1 ? 62 : 53, 64, Math.max(entranceFocus, pondViewAmount));
     if (camera.fov !== fov) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
@@ -2616,7 +2946,13 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     const leadDistance = Math.min(3.35, framedDistance * (exterior ? 0.224 : 0.31));
     const nearAltar = clamp((player.z + 5) / 6, 0.0, 1);
     const lead = leadDistance * (0.45 + nearAltar * 0.55);
+    const seated = player.pondSeatView ? pondBenchForSeat(player.seat) : undefined;
+    if (seated) pondView = seated;
+    pondViewAmount = clamp(pondViewAmount + (seated ? dt / .82 : -dt / 1.35), 0, 1);
+    const benchBlend = pondViewAmount * pondViewAmount * (3 - 2 * pondViewAmount);
+    const benchFloor = pondView ? floorHeight(pondView.x, pondView.z) : 0;
     desired.set(player.x - Math.sin(framingYaw) * lead, local.root.position.y + (exterior ? 1.89 : 1.55), player.z - Math.cos(framingYaw) * lead);
+    if (pondView && benchBlend > 0) desired.lerp(screen.set(pondView.x, benchFloor + .36, pondView.z), benchBlend);
     target.lerp(desired, follow);
     const portraitScale = camera.aspect < 1 ? 0.83 : 1;
     const adjustedDistance = framedDistance * portraitScale;
@@ -2624,7 +2960,11 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     desired.set(target.x + Math.sin(framingYaw) * horizontal, target.y + Math.sin(framedElevation) * adjustedDistance, target.z + Math.cos(framingYaw) * horizontal);
     if (supplyFocus > 0 && player.z < -13.28 && Math.abs(desired.x) < 12.8) desired.z = Math.min(desired.z, -13.28);
     if (desired.y > 5.95 && desired.z < 4.46 && desired.z > -13.5 && Math.abs(desired.x) < 13.2) desired.y = 5.95;
-    desired.z = Math.max(exterior ? -38 : -10.2, desired.z);
+    desired.z = Math.max(exterior ? EXTERIOR_BOUNDS.minZ - 12 : -10.2, desired.z);
+    if (pondView && benchBlend > 0) {
+      screen.set(pondView.x + 5.6 * Math.sin(pondView.angle), benchFloor + 2.8, pondView.z + 5.6 * Math.cos(pondView.angle));
+      desired.lerp(screen, benchBlend);
+    }
     viewPosition.lerp(desired, follow);
     camera.position.copy(viewPosition);
     camera.lookAt(target);
@@ -2645,11 +2985,30 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
 
   function moveTarget(clientX, clientY) {
     if (!pointRay(clientX, clientY)) return null;
-    if (!ray.ray.intersectPlane(ground, hit) || hit.distanceTo(camera.position) > 65) return null;
+    const bounds = exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
+    const groundHit = ray.ray.intersectPlane(ground, hit);
+    if (exterior) {
+      ray.far = 65;
+      const bankHit = ray.intersectObject(terrain, false)[0];
+      const bridgeHit = ray.intersectObjects(river.decks, false)[0];
+      ray.far = Infinity;
+      const riverHit = bridgeHit && (!bankHit || bridgeHit.distance < bankHit.distance) ? bridgeHit : bankHit;
+      if (riverHit && riverDistance(riverHit.point.x, riverHit.point.z) < 6.35) {
+        hit.copy(riverHit.point);
+        return { x: clamp(hit.x, bounds.minX, bounds.maxX), z: clamp(hit.z, bounds.minZ, bounds.maxZ) };
+      }
+    }
+    if (!groundHit || hit.distanceTo(camera.position) > 65) return null;
     if (hit.z < 4.145 && hit.z > -12.8 && Math.abs(hit.x) < 11.81) ray.ray.intersectPlane(hallFloor, hit);
     else if (cafeDeckHeight(hit.x, hit.z) === CAFE_DECK_HEIGHT) ray.ray.intersectPlane(cafeFloor, hit);
     else if (Math.abs(hit.x - BELL_PAVILION.x) < 2.58 && Math.abs(hit.z - BELL_PAVILION.z) < 2.10) ray.ray.intersectPlane(bellFloor, hit);
-    const bounds = exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
+    else {
+      const deck = pondFloorHeight(hit.x, hit.z);
+      if (deck !== null) {
+        pondFloor.constant = -deck;
+        ray.ray.intersectPlane(pondFloor, hit);
+      }
+    }
     return { x: clamp(hit.x, bounds.minX, bounds.maxX), z: clamp(hit.z, bounds.minZ, bounds.maxZ) };
   }
 
@@ -2745,6 +3104,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     pickPeer,
     pickWork(clientX, clientY) { return pickStation(workTargetBounds, clientX, clientY); },
     pickIncense(clientX, clientY) { return pickStation(incenseTargets, clientX, clientY); },
+    pickPondSeat(clientX, clientY) { return pickStation(pondSeats, clientX, clientY); },
     pickBell(clientX, clientY) {
       return pointRay(clientX, clientY) && ray.intersectObjects([bell.brass, bell.striker], true).length > 0;
     },
@@ -2801,11 +3161,16 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     bellPavilion: BELL_PAVILION,
     bellApproach: BELL_APPROACH,
     bellReach: BELL_REACH,
+    riverBridges: RIVER_BRIDGES,
+    riverWaypoints(player) {
+      const crossing = RIVER_BRIDGES.at(-1);
+      return player.x < riverSection(player.z).x ? [crossing.west, crossing.east] : [crossing.east];
+    },
     get bounds() {
       return exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
     },
     route(from, destination) {
-      return plotRoute(from, destination, exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS);
+      return exterior ? plotOutdoorRoute(from, destination, EXTERIOR_BOUNDS) : plotRoute(from, destination, HALL_BOUNDS);
     },
     constrainMove(from, desired) {
       const bounds = exterior ? EXTERIOR_BOUNDS : HALL_BOUNDS;
@@ -2822,14 +3187,15 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     },
     capture() {
       renderer.render(scene, camera);
-      return canvas.toDataURL('image/png');
+      return new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
     },
     captureMap() {
-      const size = 38;
-      const center = -10;
-      const mapCamera = new THREE.OrthographicCamera(-size, size, size, -size, 0.1, 260);
-      mapCamera.position.set(36, 117, center + 145);
-      mapCamera.lookAt(0, 0, center);
+      const size = 46;
+      const centerX = VILLAGE_LAYOUT_OFFSET.x;
+      const centerZ = VILLAGE_LAYOUT_OFFSET.z - 4;
+      const mapCamera = new THREE.OrthographicCamera(-size, size, size, -size, 0.1, 315);
+      mapCamera.position.set(centerX + 36, 117, centerZ + 145);
+      mapCamera.lookAt(centerX, 0, centerZ);
       mapCamera.updateMatrixWorld();
       const mapPoint = new THREE.Vector3();
       const project = ({ x, z, y = floorHeight(x, z) }) => {

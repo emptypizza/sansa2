@@ -41,6 +41,8 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 .action-area { z-index: 4; position: fixed; bottom: var(--bottom); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 7px; }
 .nearby-actions { display: none; gap: 7px; }
 .nearby-actions:has(button:not([hidden])) { display: flex; }
+.pond-capture { display: inline-flex; align-items: center; gap: 6px; }
+.pond-capture svg { width: 16px; height: 16px; }
 .work-status { display: grid; place-content: center; min-height: 29px; font-size: 11px; white-space: nowrap; pointer-events: none; }
 .incense-queue { display: flex; align-items: center; gap: 12px; padding-right: 6px; }
 .incense-queue button { padding: 5px 8px; border-radius: 20px; background: rgba(255,255,255,.12); }

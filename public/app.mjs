@@ -13,6 +13,8 @@ import {
   PAGODA, PAGODA_APPROACH, PAGODA_BOW_DURATION, PAGODA_LAPS, PAGODA_REACH,
 } from './outdoor-rituals.mjs';
 import { createPagodaTraffic, pagodaBowAmount, pagodaPosition, pagodaStarts } from './pagoda-walk.mjs';
+import { POND_BENCHES, POND_CENTER, nearPondWater, pondBenchForSeat, pondSeatById } from './pond-layout.mjs';
+import { riverDistance } from './river-layout.mjs';
 
 const icons = {
   exit: '<path d="M13 4h7v16h-7M15 12H4m0 0 4-4m-4 4 4 4"/>',
@@ -26,6 +28,7 @@ const icons = {
   moktak: '<path d="M14 5c-2-3-5-3-8 0L4 8m14 3a8 8 0 1 1-16 0c0-5 3-6 8-5 5 1 8 3 8 5ZM3 12c3 2 8 3 12 1m-1-3 7-7"/>',
   beads: '<circle cx="12" cy="3.8" r="1.7"/><circle cx="18.7" cy="7.8" r="1.7"/><circle cx="19.2" cy="15.2" r="1.7"/><circle cx="12" cy="20" r="1.8"/><circle cx="4.8" cy="15.2" r="1.7"/><circle cx="5.3" cy="7.8" r="1.7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  camera: '<path d="M5 7h3l2-3h4l2 3h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="3.1"/>',
   temple: '<path d="M3 20h18M6 20v-8h12v8m-8 0v-5h4v5M2 11c5-.5 8-3 10-7 2 4 5 6.5 10 7M5 11h14"/>',
 };
 
@@ -107,6 +110,7 @@ let totalBeads = 0;
 let bowSession;
 let greetUntil = 0;
 let sipUntil = 0;
+let approachingPondSeat = false;
 let sipSeated = false;
 let cafeState;
 let workState;
@@ -203,9 +207,18 @@ function join() {
     onWork: updateWork,
     onIncense: updateIncense,
     onBell: updateBell,
+    onSeatAccepted(seat) {
+      if (player.seat === seat && pondSeatById(seat)) player.pondSeatView = true;
+    },
     onSeatRejected(seat) {
       if (player.seat !== seat) return;
       rejectedSeats.set(seat, performance.now() + 1800);
+      if (pondSeatById(seat)) {
+        const bench = pondBenchForSeat(seat);
+        leavePondSeat();
+        approachPondBench(bench);
+        return;
+      }
       if (bowSession) {
         stopTravel();
         player.seat = null;
@@ -657,13 +670,12 @@ function showPanel(title, html) {
 
 function showMap() {
   const map = world.captureMap?.();
-  const trail = point('trail');
   const landmarks = {
     entrance: { ...(world.gatePosition ?? point('entrance')), y: .4 },
     hall: { ...world.hallEntrance, y: 1.5 },
-    trail: { ...trail, z: trail.z + 4.1 },
-    pond: { x: 17.65, z: -12.75, y: .02 },
-    river: { x: -24.54, z: -18.5, y: .02 },
+    trail: { ...point('trail'), y: 2.6 },
+    pond: { ...POND_CENTER, y: POND_CENTER.height },
+    river: world.riverBridges?.at(-1),
     bell: { ...BELL_CENTER, y: 1.5 },
     pagoda: { ...PAGODA, y: 1.1 },
   };
@@ -787,7 +799,10 @@ function stopTravel() {
   targetPlace = undefined;
   targetArrival = undefined;
   stalled = 0;
-  byId('stop-travel').hidden = true;
+  approachingPondSeat = false;
+  const button = byId('stop-travel');
+  button.hidden = true;
+  button.textContent = '이동 멈추기';
 }
 
 function resetPosition() {
@@ -807,6 +822,7 @@ function stopBowing() {
   bowSession = undefined;
   if (player.action === 'bow' || player.seat !== null) player.action = 'idle';
   player.seat = null;
+  player.pondSeatView = false;
   player.bowPhase = undefined;
   byId('bow').setAttribute('aria-pressed', false);
   byId('bow-text').textContent = '절하기';
@@ -835,15 +851,18 @@ function routeTo(destination, fromMap = false, onArrival, checkpoints = []) {
 function goTo(destination, fromMap = false) {
   if (usingIncense()) return;
   stopPagoda();
+  leavePondSeat();
   stopBowing();
   greetUntil = 0;
   const faceDestination = destination.id === 'bell' ? () => { player.angle = BELL_APPROACH.angle; } : undefined;
-  routeTo(destination, fromMap, faceDestination);
+  const crossings = destination.id === 'river' && fromMap ? world.riverWaypoints?.(player) ?? [] : [];
+  routeTo(destination, fromMap, faceDestination, crossings.slice(0, -1));
 }
 
 function greet() {
   if (!entry.hidden || practiceMode || usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
+  leavePondSeat();
   stopPagoda();
   if (bowSession?.phase === 'active' || bowSession?.phase === 'finish') {
     bowSession.greetAfter = true;
@@ -862,6 +881,7 @@ function seatAvailable({ id }) {
 function bow() {
   if (usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
+  leavePondSeat();
   stopPagoda();
   if (bowSession?.phase === 'active') {
     if (bowSession.completed) { stopBowing(); return; }
@@ -1043,6 +1063,35 @@ function openPractice(mode) {
   instrument.focus({ preventScroll: true });
 }
 
+function leavePondSeat() {
+  const seat = pondSeatById(player.seat);
+  if (!seat) return;
+  Object.assign(player, seat.approach);
+  stopBowing();
+}
+
+function approachPondBench(bench, requestedSeat) {
+  if (usingIncense() || Math.hypot(player.x - bench.x, player.z - bench.z) > 14) return;
+  if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
+  leavePondSeat();
+  stopPagoda();
+  stopBowing();
+  const distance = ({ x, z }) => Math.hypot(player.x - x, player.z - z);
+  const candidates = bench.slots.filter(seatAvailable).sort((a, b) =>
+    Number(b.id === requestedSeat) - Number(a.id === requestedSeat) || distance(a) - distance(b));
+  for (const seat of candidates) {
+    if (!routeTo(seat.approach, true, () => {
+      if (distance(seat.approach) > .55) return;
+      if (!seatAvailable(seat)) { approachPondBench(bench); return; }
+      Object.assign(player, { x: seat.x, z: seat.z, angle: seat.angle, seat: seat.id, action: 'sit', pondSeatView: connected !== 'online' });
+    })) continue;
+    approachingPondSeat = true;
+    byId('stop-travel').textContent = '의자로 걸어가는 중 · 취소';
+    return;
+  }
+  status('이 의자는 자리가 다 찼어요. 다른 의자를 이용해 주세요.');
+}
+
 function nearbyPlace() {
   const interact = byId('interact');
   const coffeeCounter = { ...point('cafe'), ...world.cafePickup };
@@ -1051,29 +1100,34 @@ function nearbyPlace() {
   const bell = { ...BELL_APPROACH, id: 'bell', label: '범종 치기' };
   const pagoda = { ...PAGODA, id: 'pagoda', label: pagodaWalk ? '탑돌이 멈추기'
     : pagodaTraffic.hasWalkers(performance.now()) ? '탑돌이 함께하기' : '탑돌이 시작' };
-  const available = [coffeeCounter, point('hall'), point('pond')];
+  const resting = pondBenchForSeat(player.seat);
+  const bench = resting ?? POND_BENCHES.find((item) => Math.hypot(player.x - item.x, player.z - item.z) < 2.45);
+  const pondAction = bench ? { id: 'pond-bench', bench, label: resting ? '일어나기' : '앉아 쉬기' } : undefined;
+  const available = [coffeeCounter, point('hall')];
   const cushion = world?.nearestCushion?.(player.x, player.z);
   const station = workState && workStations()
     .filter((point) => point.action !== 'deliver' || workState.holding)
     .map((point) => ({ ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) }))
     .filter((point) => point.distance < point.radius)
     .sort((a, b) => a.distance - b.distance)[0];
-  const closest = pagodaWalk && pagodaWalk.phase !== 'approach' ? pagoda : station
+  const closest = pagodaWalk && pagodaWalk.phase !== 'approach' ? pagoda : (resting ? pondAction : station)
     ?? (Math.hypot(player.x - incense.x, player.z - incense.z) < 2.1 ? incense : undefined)
     ?? (Math.hypot(player.x - bell.x, player.z - bell.z) <= BELL_REACH ? bell : undefined)
     ?? available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
     ?? (coffeeBench ? { ...coffeeBench, id: 'cafe-bench' } : undefined)
+    ?? pondAction
     ?? (cushion?.distance < .85 ? point('hall') : undefined)
     ?? (Math.hypot(player.x - PAGODA.x, player.z - PAGODA.z) <= PAGODA_REACH ? pagoda : undefined);
   near = closest;
   const incenseBusy = usingIncense();
-  interact.hidden = !near || Boolean(bowSession) || incenseBusy;
+  interact.hidden = !near || Boolean(bowSession) || incenseBusy || approachingPondSeat;
+  byId('pond-capture').hidden = !player.pondSeatView;
   const box = world.offeringBox;
   byId('incense-support').hidden = !box || incenseBusy || (near?.id !== 'incense' && Math.hypot(player.x - box.x, player.z - box.z) > 2.5);
   if (near) {
     const seated = player.action === 'sit' || player.action === 'sip-sit';
-    const label = near.label ?? (seated && ['hall', 'pond', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
-      hall: '방석에 앉기', pond: '잠깐 앉기', cafe: '커피 내리기', 'cafe-bench': '앉아 쉬기',
+    const label = near.label ?? (seated && ['hall', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
+      hall: '방석에 앉기', cafe: '커피 내리기', 'cafe-bench': '앉아 쉬기',
     }[near.id]);
     if (interact.textContent !== label) interact.textContent = label;
   }
@@ -1082,6 +1136,10 @@ function nearbyPlace() {
 function interact() {
   if (!near || usingIncense()) return;
   if (near.id === 'incense') offerIncense();
+  else if (near.id === 'pond-bench') {
+    if (pondSeatById(player.seat)) leavePondSeat();
+    else approachPondBench(near.bench);
+  }
   else if (near.action) useWorkStation(near);
   else if (workState?.holding) status('들고 있는 기와를 먼저 내려놓으세요.');
   else if (near.id === 'cafe') {
@@ -1120,13 +1178,23 @@ function interact() {
   }
 }
 
-function capture() {
+async function capture(filename = `sansa-${new Date().toISOString().slice(0, 10)}.png`) {
   if (!world?.capture) return;
-  const download = document.createElement('a');
-  download.href = world.capture();
-  download.download = `sansa-${new Date().toISOString().slice(0, 10)}.png`;
-  download.click();
-  status('산사 풍경을 사진으로 담았어요.');
+  try {
+    const photo = await world.capture();
+    if (!photo) throw new Error('빈 사진');
+    const url = URL.createObjectURL(photo);
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = filename;
+    document.body.append(download);
+    download.click();
+    download.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 3000);
+    status('산사 풍경을 사진으로 담았어요.');
+  } catch {
+    status('사진을 저장하지 못했어요. 다시 눌러 주세요.');
+  }
 }
 
 function updateLabels() {
@@ -1135,7 +1203,7 @@ function updateLabels() {
   for (const actor of [player, ...peerList]) {
     const own = actor === player;
     if (!own && !revealedNames.has(actor.id)) continue;
-    const labelHeight = actor.action === 'sit' ? 1.48 : actor.action === 'bow' ? 1.25 : 2.04;
+    const labelHeight = actor.action === 'sit' ? (pondSeatById(actor.seat) ? 1.93 : 1.48) : actor.action === 'bow' ? 1.25 : 2.04;
     const projected = world.project(actor.x, actor.z, labelHeight);
     if (!projected || projected.visible === false || !Number.isFinite(projected.x)) continue;
     shown.add(actor.id);
@@ -1158,11 +1226,15 @@ function animate(now) {
   const dt = Math.min(.05, (now - (last || now)) / 1000);
   last = now;
   for (const [id, expiry] of revealedNames) if (expiry <= now) revealedNames.delete(id);
-  if (now - lastPrayCheck > 500) { trackPrayer(); lastPrayCheck = now; }
+  if (now - lastPrayCheck > 500) {
+    trackPrayer();
+    lastPrayCheck = now;
+    audio.setAmbience(nearPondWater(player.x, player.z, 4.5) || riverDistance(player.x, player.z) < 4.5 ? 'path' : 'maru');
+  }
   if (now - lastPrayerSync > 60000) syncPrayerClock();
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
-  if (usingIncense()) dx = dz = 0;
+  if (usingIncense() || pondSeatById(player.seat)) dx = dz = 0;
   if (dx || dz) { stopPagoda(); stopTravel(); stopBowing(); }
   else if (target) {
     dx = target.x - player.x;
@@ -1303,6 +1375,12 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
     const incense = world?.pickIncense?.(event.clientX, event.clientY);
     if (incense === 'incense') { offerIncense(); return; }
     if (incense === 'support') { byId('support').click(); return; }
+    const pondSeat = world?.pickPondSeat?.(event.clientX, event.clientY);
+    const bench = pondBenchForSeat(pondSeat);
+    if (bench && Math.hypot(player.x - bench.x, player.z - bench.z) <= 14) {
+      approachPondBench(bench, pondSeat);
+      return;
+    }
     if (Math.hypot(player.x - BELL_CENTER.x, player.z - BELL_CENTER.z) <= 20 && world?.pickBell?.(event.clientX, event.clientY)) {
       if (Math.hypot(player.x - BELL_APPROACH.x, player.z - BELL_APPROACH.z) <= BELL_REACH) {
         if (!workState?.holding) strikeBell();
@@ -1362,6 +1440,12 @@ document.addEventListener('keydown', (event) => {
   }
   if (['input', 'select', 'textarea'].includes(event.target.tagName?.toLowerCase())) return;
   if (key === 'escape' && (usingIncense() || incensePending)) { event.preventDefault(); cancelIncense(); return; }
+  if (key === 'escape' && (approachingPondSeat || pondSeatById(player.seat))) {
+    event.preventDefault();
+    if (approachingPondSeat) stopTravel();
+    else leavePondSeat();
+    return;
+  }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
     event.preventDefault();
     if (!usingIncense()) keys.add(key);
@@ -1388,6 +1472,7 @@ window.addEventListener('pageshow', (event) => { if (event.persisted && frame) j
 
 byId('stop-travel').onclick = () => { stopPagoda(); stopTravel(); };
 byId('interact').onclick = interact;
+byId('pond-capture').onclick = () => capture('산사-호숫가.png');
 byId('incense-cancel').onclick = cancelIncense;
 byId('incense-support').onclick = () => byId('support').click();
 byId('drink-coffee').onclick = drinkCoffee;
