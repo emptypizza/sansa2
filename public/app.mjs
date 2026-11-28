@@ -1,5 +1,7 @@
+import { createWorldLabels } from './world-labels.mjs';
 import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
+import { SOLO_MODE } from './runtime-mode.mjs';
 import {
   BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CHANNEL_COUNT, CHANNEL_LIMIT, CUSHIONS,
   INCENSE_APPROACH, INCENSE_EXIT, INCENSE_HOLD_END, INCENSE_HOLD_START, INCENSE_PLANT_DELAY, INCENSE_SEQUENCE_DURATION,
@@ -49,17 +51,17 @@ const MOKTAK_HITS = [
 ];
 const prayerTimeFormat = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Seoul', hourCycle: 'h23' });
 const points = [
-  { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25, hit: [16, 13] },
-  { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0, hit: [15, 13] },
-  { id: 'hall', name: '청연당', top: 35, left: 52, x: 0, z: 2.8, hit: [13.5, 11.3] },
-  { id: 'trail', name: '숲길', top: 50, left: 22, x: -9, z: -5, hit: [16, 12] },
-  { id: 'pond', name: '연못 쉼터', top: 12, left: 71, x: 10, z: -8, hit: [16, 14] },
-  { id: 'river', name: '강변 산책로', top: 8, left: 25, x: -12, z: -10, hit: [11, 10] },
-  { id: 'bamboo', name: '대나무 숲', top: 29, left: 23, x: -12, z: -7, hit: [15, 15] },
-  { id: 'persimmon', name: '곶감 덕장', top: 43, left: 80, x: 13, z: -3, hit: [8, 8] },
-  { id: 'bell', name: '범종', top: 68, left: 52, x: 7, z: 4, hit: [9, 13] },
-  { id: 'pagoda', name: '탑돌이', top: 72, left: 20, x: -7, z: 3, hit: [15, 15] },
-  { id: 'works', name: '공사 현장', top: 24, left: 79, x: 13, z: -7, hit: [17, 13] },
+  { id: 'entrance', name: '입구', top: 88, left: 49, x: 0, z: 25 },
+  { id: 'cafe', name: '커피', top: 64, left: 79, x: 11, z: 0 },
+  { id: 'hall', name: '청연당', top: 35, left: 52, x: 0, z: 2.8 },
+  { id: 'trail', name: '숲길', top: 50, left: 22, x: -9, z: -5 },
+  { id: 'pond', name: '연못 쉼터', top: 12, left: 71, x: 10, z: -8 },
+  { id: 'river', name: '강변 산책로', top: 8, left: 25, x: -12, z: -10 },
+  { id: 'bamboo', name: '대나무 숲', top: 29, left: 23, x: -12, z: -7 },
+  { id: 'persimmon', name: '곶감 덕장', top: 43, left: 80, x: 13, z: -3 },
+  { id: 'bell', name: '범종', top: 68, left: 52, x: 7, z: 4 },
+  { id: 'pagoda', name: '탑돌이', top: 72, left: 20, x: -7, z: 3 },
+  { id: 'works', name: '공사 현장', top: 24, left: 79, x: 13, z: -7 },
 ];
 
 function savedSettings() {
@@ -87,7 +89,9 @@ const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null, bo
 let instance = Math.max(0, Math.min(CHANNEL_COUNT - 1, Number.parseInt(query.get('instance'), 10) || 0));
 const region = regions.includes(query.get('region')) ? query.get('region') : 'apac';
 let world;
+let placesInWorld = [];
 let updateMapDot;
+let panelOpener;
 let peerList = [];
 let occupancy = [];
 let presence;
@@ -134,7 +138,9 @@ let toastTimer;
 let lastPrayCheck = 0;
 let hintTimer;
 const keys = new Set();
-const labels = new Map();
+const labels = createWorldLabels(byId('labels'), [
+  ...document.querySelectorAll('.hud .cluster, .hud-right > .pill, .action-area, #toast'),
+]);
 const revealedNames = new Map();
 const rejectedSeats = new Map();
 const pointers = new Map();
@@ -187,6 +193,11 @@ function join() {
   updateWork(undefined);
   resetIncense();
   occupancy = [];
+  if (SOLO_MODE) {
+    connected = 'solo';
+    presence = undefined;
+    return;
+  }
   connected = 'connecting';
   const url = new URL(location.href);
   url.searchParams.set('room', 'maru');
@@ -314,6 +325,7 @@ async function performIncense(action) {
 }
 
 function offerIncense() {
+  if (SOLO_MODE) { showSharedFeature('incense'); return; }
   if (usingIncense() || incensePending) return;
   if ((incenseState?.ownBurningUntil ?? 0) > prayerNow()) { status('올린 향이 타고 있어요.'); return; }
   if (sipUntil || cafeState?.held) { status('들고 있는 커피를 먼저 마셔 주세요.'); return; }
@@ -405,6 +417,7 @@ function strikeBell() {
   }
   const at = prayerNow();
   updateBell({ readyAt: at + BELL_COOLDOWN, ring: { at, impactAt: at + BELL_IMPACT_DELAY } });
+  if (SOLO_MODE) status('범종을 울렸어요. 혼자 산책 중에는 내게만 들려요.');
 }
 
 function stopPagoda() {
@@ -515,6 +528,7 @@ async function performWork(action) {
 }
 
 function useWorkStation(station) {
+  if (SOLO_MODE) { showSharedFeature('works'); return; }
   if (!workState || workPending || usingIncense()) return;
   stopPagoda();
   stopBowing();
@@ -571,7 +585,9 @@ function refreshChantControls() {
   const active = Boolean(prayerState?.active);
   const listeningTogether = active && sound && !prayerSilenced;
   const shortcut = byId('chant');
-  const label = active ? (listeningTogether ? '함께 예불 중' : '함께 듣기') : (personalChant ? '염불 멈추기' : '염불 듣기');
+  const prayerLabel = SOLO_MODE ? '예불 듣기' : '함께 듣기';
+  const listeningLabel = SOLO_MODE ? '예불 듣는 중' : '함께 예불 중';
+  const label = active ? (listeningTogether ? listeningLabel : prayerLabel) : (personalChant ? '염불 멈추기' : '염불 듣기');
   if (shortcut.textContent !== label) shortcut.textContent = label;
   shortcut.setAttribute('aria-pressed', listeningTogether || (!active && personalChant));
   const input = byId('chant-toggle');
@@ -583,7 +599,7 @@ function refreshChantControls() {
   if (together) {
     together.hidden = !active;
     together.setAttribute('aria-pressed', listeningTogether);
-    together.textContent = listeningTogether ? '소리 끄기' : '함께 듣기';
+    together.textContent = listeningTogether ? '소리 끄기' : prayerLabel;
   }
   const schedule = byId('prayer-info');
   if (schedule && prayerState) {
@@ -633,7 +649,7 @@ function trackPrayer() {
 }
 
 async function syncPrayerClock() {
-  if (syncingPrayer) return;
+  if (SOLO_MODE || syncingPrayer) return;
   syncingPrayer = true;
   lastPrayerSync = performance.now();
   const sentAt = lastPrayerSync;
@@ -658,6 +674,10 @@ function stopChant() {
 }
 
 function showPanel(title, html) {
+  keys.clear();
+  pointers.clear();
+  if (!panel.open) panelOpener = document.activeElement;
+  panel.classList.remove('guide-panel');
   const mapPanel = title === '산사 둘러보기';
   if (!mapPanel) updateMapDot = undefined;
   panel.classList.toggle('map-panel', mapPanel);
@@ -666,6 +686,28 @@ function showPanel(title, html) {
   panelContent.innerHTML = html;
   if (!panel.open) panel.showModal();
   byId('panel-close').focus();
+}
+
+function talkToGuide() {
+  if (near?.id !== 'guide' || panel.open || practiceMode || bowSession || usingIncense()) return;
+  stopTravel();
+  greetUntil = 0;
+  const guide = world.guide;
+  player.action = 'idle';
+  player.angle = Math.atan2(guide.x - player.x, guide.z - player.z);
+  showPanel(guide.name, `
+    <p class="guide-words">저 처마 아래가 청연당이에요.<br>돌길을 따라 함께 가 볼까요?</p>
+    <div class="guide-choices">
+      <button id="guide-hall" class="guide-primary">청연당 가는 길 <span aria-hidden="true">→</span></button>
+      <button id="guide-later">조금 더 둘러볼게요</button>
+    </div>`);
+  panel.classList.add('guide-panel');
+  byId('guide-hall').onclick = () => {
+    closePanel();
+    goTo(point('hall'), true);
+  };
+  byId('guide-later').onclick = () => closePanel();
+  byId('guide-hall').focus({ preventScroll: true });
 }
 
 function showMap() {
@@ -681,10 +723,11 @@ function showMap() {
   };
   const markers = points.map((item) => {
     const { top, left } = map ? map.project(landmarks[item.id] ?? point(item.id)) : item;
-    const [width, height] = item.hit;
-    return `<button type="button" data-place="${item.id}" aria-label="${item.name}" style="top:${top}%;left:${left}%;--pin-width:${width}%;--pin-height:${height}%">${map ? '' : item.name}</button>`;
+    return `<button type="button" data-pin="${item.id}" aria-label="${item.name} 위치로 걷기" title="${item.name}" style="top:${top}%;left:${left}%">${map && !['hall', 'pond', 'river'].includes(item.id) ? '' : item.name}</button>`;
   }).join('');
-  showPanel('산사 둘러보기', `<div class="map-board${map ? ' photomap' : ''}" role="group" aria-label="산사 지도">${map ? '<img class="map-image" alt="" draggable="false">' : ''}${markers}<span class="map-position" role="img" aria-label="내 위치"></span></div>`);
+  const destinations = points.map(place =>
+    `<button type="button" data-place="${place.id}">${place.name}</button>`).join('');
+  showPanel('산사 둘러보기', `<div class="map-board${map ? ' photomap' : ''}" role="group" aria-label="산사 지도">${map ? '<img class="map-image" alt="" draggable="false">' : ''}${markers}<span class="map-position" role="img" aria-label="내 위치"></span></div><nav class="map-places" aria-label="걸어갈 곳">${destinations}</nav>`);
   const board = panelContent.querySelector('.map-board');
   const dot = board.querySelector('.map-position');
   if (map) {
@@ -692,7 +735,7 @@ function showMap() {
     image.addEventListener('load', () => board.classList.add('map-ready'), { once: true });
     image.addEventListener('error', () => {
       if (!board.isConnected) return;
-      panel.close();
+      closePanel();
       status('지도를 불러오지 못했어요. 다시 열어 주세요.');
     }, { once: true });
     image.src = map.url;
@@ -704,14 +747,38 @@ function showMap() {
     dot.style.left = `${left}%`;
   };
   updateMapDot();
-  for (const button of panelContent.querySelectorAll('[data-place]')) button.addEventListener('click', () => {
-    panel.close();
-    if (button.dataset.place === 'pagoda') startPagoda(true);
-    else goTo(point(button.dataset.place), true);
+  for (const button of panelContent.querySelectorAll('[data-place], [data-pin]')) button.addEventListener('click', () => {
+    const destination = button.dataset.place ?? button.dataset.pin;
+    closePanel();
+    if (destination === 'pagoda') startPagoda(true);
+    else goTo(point(destination), true);
   });
 }
 
+function showSharedFeature(feature) {
+  const details = {
+    incense: ['청연당 향로', '서버 산사에서 다른 순례자와 차례로 향을 올릴 수 있어요. 방석에서 절하고 염주를 굴리는 수행은 여기서도 할 수 있어요.'],
+    works: ['기와 공사', '기와 나르기는 서버 산사에서 함께하는 일입니다. 돌길을 따라 공사 현장을 둘러보세요.'],
+    cafe: ['산사 찻집', '서버 산사에서는 커피를 내려 이웃과 나눕니다. 여기서는 한마디를 담은 초대 카드를 만들 수 있어요.'],
+  };
+  const [title, description] = details[feature];
+  const invitation = feature === 'cafe' ? '<button type="button" id="solo-invite" class="panel-action">초대 카드 만들기</button>' : '';
+  showPanel(title, `<p>${description}</p>${invitation}`);
+  if (invitation) byId('solo-invite').onclick = cafe.openInvitation;
+}
+
+if (SOLO_MODE) {
+  const rooms = byId('rooms');
+  const arrow = rooms.querySelector('[data-icon="down"]');
+  rooms.replaceChildren(document.createTextNode('혼자 산책 중'), arrow);
+  rooms.setAttribute('aria-label', '혼자 산책 중 · 이용 안내');
+}
+
 function showRooms() {
+  if (SOLO_MODE) {
+    showPanel('혼자 산책 중', '<p>돌길을 걷고 청연당에서 수행하거나 연못 벤치에서 사진을 남겨 보세요. 예불은 한국 시간 새벽 5시와 저녁 6시에 시작합니다.</p><p>채널 방문객, 공동 향 올리기, 커피 내리기, 기와 공사는 Node 서버로 운영하는 산사에서 이용할 수 있어요.</p>');
+    return;
+  }
   showPanel('산사 서버', `<p>어느 서버에서도 같은 산사를 이용할 수 있어요.</p><div class="region-row"><span>현재 · 산사 서버 ${instance + 1}</span><button id="show-visitors" class="panel-action" aria-haspopup="dialog"></button></div><div class="region-row"><span id="connection-state" role="status"></span><button id="room-refresh" class="panel-action">인원 새로고침</button></div><div class="room-grid" aria-label="산사 서버 목록">${Array.from({ length: CHANNEL_COUNT }, (_, number) => `<button data-room-instance="${number}" ${number === instance ? 'class="current" aria-current="true"' : ''}>산사 서버 ${number + 1}<small></small></button>`).join('')}</div>`);
   refreshRooms();
   byId('show-visitors').onclick = showVisitors;
@@ -730,7 +797,7 @@ function showRooms() {
     const selection = Number(button.dataset.roomInstance);
     if (selection !== instance) { instance = selection; resetPosition(); join(); }
     else if (connected === 'full' || connected === 'offline') join();
-    panel.close();
+    closePanel();
   }));
 }
 
@@ -765,7 +832,7 @@ function showSettings() {
       <h3>${title}</h3><p>${label}</p>
       <label><input type="checkbox" data-toggle="${chant ? 'chant' : `${key}On`}" ${chant ? 'id="chant-toggle"' : ''} ${checked ? 'checked' : ''}>${chant ? '개인 염불 듣기' : `${title} 켜기`}</label>
       <label>${title} 크기 <input aria-label="${title} 크기" type="range" data-volume="${key}" min="0" max="100" value="${settings[key]}"> <output>${settings[key]}%</output></label>
-      ${chant ? '<button id="chant-together" class="panel-action" type="button" aria-pressed="false" hidden>함께 듣기</button><p><span id="prayer-info"></span><br>매일 05:00 · 18:00, 한국 시간<br>예불이 시작되면 개인 듣기는 끝나고 함께 들어요.</p>' : ''}
+      ${chant ? '<button id="chant-together" class="panel-action" type="button" aria-pressed="false" hidden>함께 듣기</button><p><span id="prayer-info"></span><br>매일 05:00 · 18:00, 한국 시간<br>예불 시간에는 그날의 예불을 들을 수 있어요.</p>' : ''}
     </section>`;
   }).join('');
   showPanel('설정', `
@@ -775,11 +842,11 @@ function showSettings() {
     <div class="setting"><label><input type="checkbox" data-toggle="background" ${settings.background ? 'checked' : ''}> 백그라운드 재생</label></div>
     <details class="setting"><summary>음원 정보</summary><p>염불소리1·목탁2 · 김용배 · 한국저작권위원회 공유마당 · CC BY 4.0. <a href="./assets/SOUND-LICENSES.txt" target="_blank" rel="noreferrer">원본과 변경 내역</a></p></details>
     <details class="setting"><summary>불상 자료</summary><p><a href="https://www.museum.go.kr/MUSEUM/contents/M0505000000.do?relicId=1116&amp;schM=view&amp;searchId=search" target="_blank" rel="noreferrer">국립중앙박물관 소장 금동불좌상·금동보살입상(덕수2116)</a>의 좌상 3D 자료 · 공공누리 제1유형. <a href="./assets/BUDDHA-LICENSE.txt" target="_blank" rel="noreferrer">변경 내역</a></p></details>
-    <details class="setting"><summary>조작 방법</summary><p>바닥 클릭 또는 방향키·WASD로 이동합니다. 드래그로 시점을 돌리고 휠이나 두 손가락으로 확대합니다. 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
+    <details class="setting"><summary>조작 방법</summary><p>바닥 클릭 또는 방향키·WASD로 이동합니다. 드래그로 시점을 돌리고 휠이나 두 손가락으로 확대합니다. F 가까운 행동 · Esc 닫기/멈추기 · 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
     <button id="capture" class="panel-action">산사 사진 찍기</button>
     <p>공개 산사 체험을 바탕으로 제작한 재현 프로젝트입니다. <a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사</a></p>
   `);
-  byId('capture').addEventListener('click', () => { panel.close(); capture(); });
+  byId('capture').addEventListener('click', () => { closePanel(); capture(); });
   byId('chant-together').onclick = () => toggleChant();
   refreshChantControls();
   byId('sound-master').addEventListener('change', (event) => changeSound(event.target.checked));
@@ -850,6 +917,7 @@ function routeTo(destination, fromMap = false, onArrival, checkpoints = []) {
 
 function goTo(destination, fromMap = false) {
   if (usingIncense()) return;
+  closePractice();
   stopPagoda();
   leavePondSeat();
   stopBowing();
@@ -1028,7 +1096,7 @@ function closePractice() {
   if (!frame) {
     byId('game').classList.remove('beads-only');
     entry.hidden = false;
-    byId('loading-practice').focus();
+    (world ? byId('enter') : byId('loading-practice')).focus();
   } else byId(previous).focus();
 }
 
@@ -1038,7 +1106,13 @@ function openPractice(mode) {
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (practiceMode === mode) { closePractice(); return; }
   if (practiceMode) closePractice();
-  stopBowing();
+  keys.clear();
+  if (bowSession) {
+    const cushion = bowSession.cushion;
+    const settled = cushion && Math.hypot(player.x - cushion.x, player.z - cushion.z) < .25;
+    stopBowing();
+    if (settled) Object.assign(player, { seat: cushion.id, action: 'sit' });
+  }
   stopTravel();
   practiceMode = mode;
   practice.hidden = false;
@@ -1092,49 +1166,60 @@ function approachPondBench(bench, requestedSeat) {
   status('이 의자는 자리가 다 찼어요. 다른 의자를 이용해 주세요.');
 }
 
+function walkingTargets() {
+  return [
+    { ...world.guide, label: '말 걸기', radius: world.guide.reach },
+    { ...INCENSE_APPROACH, id: 'incense', name: '청연당 향로', label: SOLO_MODE ? '공동 향 안내' : '향 올리기', labelHeight: 1.0, radius: 2.1 },
+    { ...BELL_APPROACH, id: 'bell', name: '범종', label: '범종 치기', labelHeight: 1.8, radius: BELL_REACH },
+    { ...world.cafePickup, id: 'cafe', name: '산사 찻집', label: SOLO_MODE ? '커피 안내' : '커피 내리기', radius: 1.9 },
+    ...world.cafeBenches.map(bench => ({
+      ...bench, id: 'cafe-bench', name: '찻집 벤치', label: '앉아 쉬기', labelHeight: .95, radius: 1.2,
+    })),
+    ...POND_BENCHES.map(bench => ({
+      ...bench, id: 'pond-bench', bench, name: '연못 벤치', label: '앉아 쉬기', labelHeight: 1.15, radius: 5.4,
+    })),
+  ];
+}
+
 function nearbyPlace() {
-  const interact = byId('interact');
-  const coffeeCounter = { ...point('cafe'), ...world.cafePickup };
-  const coffeeBench = world.cafeBenches?.find((bench) => Math.hypot(player.x - bench.x, player.z - bench.z) < 1.2);
-  const incense = { ...INCENSE_APPROACH, id: 'incense', label: '향 올리기' };
-  const bell = { ...BELL_APPROACH, id: 'bell', label: '범종 치기' };
-  const pagoda = { ...PAGODA, id: 'pagoda', label: pagodaWalk ? '탑돌이 멈추기'
-    : pagodaTraffic.hasWalkers(performance.now()) ? '탑돌이 함께하기' : '탑돌이 시작' };
+  const button = byId('interact');
+  const busy = Boolean(practiceMode || panel.open || usingIncense() || bowSession || approachingPondSeat || sipUntil > performance.now());
+  const distance = place => Math.hypot(player.x - place.x, player.z - place.z);
   const resting = pondBenchForSeat(player.seat);
-  const bench = resting ?? POND_BENCHES.find((item) => Math.hypot(player.x - item.x, player.z - item.z) < 2.45);
-  const pondAction = bench ? { id: 'pond-bench', bench, label: resting ? '일어나기' : '앉아 쉬기' } : undefined;
-  const available = [coffeeCounter, point('hall')];
-  const cushion = world?.nearestCushion?.(player.x, player.z);
-  const station = workState && workStations()
-    .filter((point) => point.action !== 'deliver' || workState.holding)
-    .map((point) => ({ ...point, distance: Math.hypot(player.x - point.x, player.z - point.z) }))
-    .filter((point) => point.distance < point.radius)
-    .sort((a, b) => a.distance - b.distance)[0];
-  const closest = pagodaWalk && pagodaWalk.phase !== 'approach' ? pagoda : (resting ? pondAction : station)
-    ?? (Math.hypot(player.x - incense.x, player.z - incense.z) < 2.1 ? incense : undefined)
-    ?? (Math.hypot(player.x - bell.x, player.z - bell.z) <= BELL_REACH ? bell : undefined)
-    ?? available.find((place) => Math.hypot(player.x - place.x, player.z - place.z) < (place.id === 'cafe' ? 1.9 : 1.4))
-    ?? (coffeeBench ? { ...coffeeBench, id: 'cafe-bench' } : undefined)
-    ?? pondAction
-    ?? (cushion?.distance < .85 ? point('hall') : undefined)
-    ?? (Math.hypot(player.x - PAGODA.x, player.z - PAGODA.z) <= PAGODA_REACH ? pagoda : undefined);
-  near = closest;
-  const incenseBusy = usingIncense();
-  interact.hidden = !near || Boolean(bowSession) || incenseBusy || approachingPondSeat;
-  byId('pond-capture').hidden = !player.pondSeatView;
-  const box = world.offeringBox;
-  byId('incense-support').hidden = !box || incenseBusy || (near?.id !== 'incense' && Math.hypot(player.x - box.x, player.z - box.z) > 2.5);
-  if (near) {
-    const seated = player.action === 'sit' || player.action === 'sip-sit';
-    const label = near.label ?? (seated && ['hall', 'cafe-bench'].includes(near.id) ? '자리에서 일어나기' : {
-      hall: '방석에 앉기', cafe: '커피 내리기', 'cafe-bench': '앉아 쉬기',
-    }[near.id]);
-    if (interact.textContent !== label) interact.textContent = label;
+  const seated = player.action === 'sit';
+  near = undefined;
+  let best = Infinity;
+  // Choose once. The prompt, projected label and activation all use this same object.
+  function consider(place, radius) {
+    const gap = distance(place);
+    if (gap <= radius && gap < best) { near = place; best = gap; }
   }
+  if (!busy) {
+    for (const place of placesInWorld) consider(place, place.radius);
+    const cushion = world.nearestCushion(player.x, player.z);
+    consider({ ...cushion, id: 'hall', name: '청연당 방석', label: seated ? '자리에서 일어나기' : '방석에 앉기', labelHeight: .48 }, 1.24);
+    for (const station of (workState || SOLO_MODE) ? workStations() : []) {
+      if (station.action !== 'deliver' || workState?.holding || SOLO_MODE) {
+        consider({ ...station, name: '기와 공사', label: SOLO_MODE ? '기와 공사 안내' : station.label }, station.radius);
+      }
+    }
+    const pagoda = { ...PAGODA, id: 'pagoda', name: '석탑', labelHeight: 2.4,
+      label: pagodaWalk ? '탑돌이 멈추기' : pagodaTraffic.hasWalkers(performance.now()) ? '탑돌이 함께하기' : '탑돌이 시작' };
+    consider(pagoda, PAGODA_REACH);
+    if (pagodaWalk && pagodaWalk.phase !== 'approach') near = pagoda;
+    if (resting && near?.id === 'pond-bench') near = { ...near, label: '일어나기' };
+    else if (seated && near?.id === 'cafe-bench') near = { ...near, label: '자리에서 일어나기' };
+  }
+  button.hidden = !near;
+  if (near && button.textContent !== near.label) button.textContent = near.label;
+  byId('pond-capture').hidden = busy || !player.pondSeatView;
+  const box = world.offeringBox;
+  byId('incense-support').hidden = busy || !box || (near?.id !== 'incense' && distance(box) > 2.5);
 }
 
 function interact() {
-  if (!near || usingIncense()) return;
+  if (!near || byId('interact').hidden || practiceMode || panel.open || usingIncense() || bowSession) return;
+  if (near.id === 'guide') { talkToGuide(); return; }
   if (near.id === 'incense') offerIncense();
   else if (near.id === 'pond-bench') {
     if (pondSeatById(player.seat)) leavePondSeat();
@@ -1146,7 +1231,8 @@ function interact() {
     stopPagoda();
     stopTravel();
     if (Number.isFinite(near.angle)) player.angle = near.angle;
-    cafe.open();
+    if (SOLO_MODE) showSharedFeature('cafe');
+    else cafe.open();
   } else if (near.id === 'bell') strikeBell();
   else if (near.id === 'pagoda') {
     if (pagodaWalk) stopPagoda();
@@ -1158,8 +1244,7 @@ function interact() {
     stopBowing();
     if (wasSeated) player.action = 'idle';
     else {
-      const nearby = near.id === 'hall' ? world.nearestCushion?.(player.x, player.z) : undefined;
-      const cushion = nearby && CUSHIONS.find(({ x, z }) => x === nearby.x && z === nearby.z);
+      const cushion = near.id === 'hall' && CUSHIONS.find(({ x, z }) => x === near.x && z === near.z);
       if (cushion) {
         if (!seatAvailable(cushion)) { status('다른 순례자가 쓰고 있는 방석이에요.'); return; }
         player.x = cushion.x;
@@ -1173,7 +1258,7 @@ function interact() {
       }
       player.action = 'sit';
     }
-    byId('interact').textContent = player.action === 'sit' ? '자리에서 일어나기' : near.id === 'hall' ? '방석에 앉기' : '잠깐 앉기';
+    nearbyPlace();
     status(player.action === 'sit' ? '잠시 앉아 쉬어가요.' : '자리에서 일어났어요.');
   }
 }
@@ -1198,28 +1283,26 @@ async function capture(filename = `sansa-${new Date().toISOString().slice(0, 10)
 }
 
 function updateLabels() {
-  if (!world.project) return;
-  const shown = new Set();
-  for (const actor of [player, ...peerList]) {
-    const own = actor === player;
-    if (!own && !revealedNames.has(actor.id)) continue;
-    const labelHeight = actor.action === 'sit' ? (pondSeatById(actor.seat) ? 1.93 : 1.48) : actor.action === 'bow' ? 1.25 : 2.04;
-    const projected = world.project(actor.x, actor.z, labelHeight);
-    if (!projected || projected.visible === false || !Number.isFinite(projected.x)) continue;
-    shown.add(actor.id);
-    let label = labels.get(actor.id);
-    if (!label) {
-      label = document.createElement('span');
-      label.className = `nameplate${own ? '' : ' peer'}`;
-      if (own) label.innerHTML = '<i>나</i>';
-      label.append(document.createTextNode(nickname(actor.id)));
-      byId('labels').append(label);
-      labels.set(actor.id, label);
+  labels.begin();
+  if (!practiceMode && !panel.open && !usingIncense()) {
+    if (near && !player.pondSeatView) {
+      const height = near.labelHeight ?? 1.55;
+      const besidePlayer = Math.hypot(near.x - player.x, near.z - player.z) < 1.75;
+      const anchor = besidePlayer ? Math.max(height, player.action === 'sit' ? 1.58 : 2.12) : height;
+      labels.place('target', world.project(near.x, near.z, anchor), near.name, near.label, 'target');
     }
-    label.style.left = `${projected.x}px`;
-    label.style.top = `${projected.y}px`;
+    for (const peer of peerList) {
+      if (!revealedNames.has(peer.id)) continue;
+      const height = peer.action === 'bow' ? 1.25 : peer.action === 'sit' ? 1.85 : 2.04;
+      labels.place(peer.id, world.project(peer.x, peer.z, height), nickname(peer.id), '', 'peer');
+    }
+    const nearGuide = world.guide && Math.hypot(player.x - world.guide.x, player.z - world.guide.z) < 12;
+    if (!player.pondSeatView && !near && !nearGuide) {
+      const height = player.action === 'bow' ? 1.25 : player.action === 'sit' ? 1.48 : 2.04;
+      labels.place('self', world.project(player.x, player.z, height), '나 · ' + nickname(id), '', 'self');
+    }
   }
-  for (const [id, label] of labels) if (!shown.has(id)) { label.remove(); labels.delete(id); }
+  labels.end(revealedNames);
 }
 
 function animate(now) {
@@ -1231,7 +1314,7 @@ function animate(now) {
     lastPrayCheck = now;
     audio.setAmbience(nearPondWater(player.x, player.z, 4.5) || riverDistance(player.x, player.z) < 4.5 ? 'path' : 'maru');
   }
-  if (now - lastPrayerSync > 60000) syncPrayerClock();
+  if (!SOLO_MODE && now - lastPrayerSync > 60000) syncPrayerClock();
   let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
   let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
   if (usingIncense() || pondSeatById(player.seat)) dx = dz = 0;
@@ -1285,14 +1368,14 @@ function animate(now) {
   }
   advanceIncense(now);
   advancePagoda(dt, now);
+  nearbyPlace();
   if ((!practiceMode && !panel.open) || now - lastWorldFrame >= 100) {
     const worldDt = Math.min(.07, (now - (lastWorldFrame || now)) / 1000);
-    world.update(worldDt, player, peerList);
+    world.update(worldDt, player, peerList, { autoTravel: Boolean(target) });
     updateLabels();
     if (panel.open) updateMapDot?.();
     lastWorldFrame = now;
   }
-  nearbyPlace();
   presence?.send(player);
   frame = requestAnimationFrame(animate);
 }
@@ -1307,6 +1390,7 @@ function start() {
   syncPrayerClock();
   join();
   entry.hidden = true;
+  canvas.focus({ preventScroll: true });
   byId('hint').classList.remove('dim');
   clearTimeout(hintTimer);
   hintTimer = setTimeout(() => byId('hint').classList.add('dim'), 11000);
@@ -1316,6 +1400,8 @@ function start() {
 }
 
 function leave() {
+  keys.clear();
+  pointers.clear();
   closePractice();
   totalBeads = 0;
   stopBowing();
@@ -1371,7 +1457,12 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   const tracked = pointers.delete(event.pointerId);
   touchDistance = undefined;
   if (tracked && !dragging && type === 'pointerup') {
-    if (usingIncense()) return;
+    if (panel.open || practiceMode || usingIncense()) return;
+    if (!bowSession && !pagodaWalk && world?.pickGuide?.(event.clientX, event.clientY)) {
+      if (near?.id === 'guide') talkToGuide();
+      else goTo(world.guide.approach, true);
+      return;
+    }
     const incense = world?.pickIncense?.(event.clientX, event.clientY);
     if (incense === 'incense') { offerIncense(); return; }
     if (incense === 'support') { byId('support').click(); return; }
@@ -1393,7 +1484,7 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
       return;
     }
     const work = world?.pickWork?.(event.clientX, event.clientY);
-    if (work && workState) {
+    if (work && (workState || SOLO_MODE)) {
       const station = workStations().find(({ action, id }) => action === work || (work === 'gear' && id === 'work-gear'));
       if (station) { useWorkStation(station); return; }
     }
@@ -1429,9 +1520,23 @@ instrument.addEventListener('wheel', (event) => { if (practiceMode === 'beads') 
 
 document.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
-  if (panel.open || !entry.hidden || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (key === 'escape') {
+    event.preventDefault();
+    if (event.repeat) return;
+    keys.clear();
+    if (panel.open) closePanel();
+    else if (practiceMode) closePractice();
+    else if (usingIncense() || incensePending) cancelIncense();
+    else if (pagodaWalk) stopPagoda();
+    else if (bowSession) { stopTravel(); stopBowing(); }
+    else if (target) stopTravel();
+    else if (pondSeatById(player.seat)) leavePondSeat();
+    else if (player.action === 'sit') stopBowing();
+    return;
+  }
+  if (panel.open || !entry.hidden) return;
   if (practiceMode) {
-    if (key === 'escape') closePractice();
     if (practiceMode === 'beads' && (key === 'arrowdown' || key === 'arrowup' || (key === ' ' && event.target === instrument))) {
       event.preventDefault();
       if (!event.repeat) strike(key === 'arrowup' ? -1 : 1);
@@ -1439,19 +1544,12 @@ document.addEventListener('keydown', (event) => {
     return;
   }
   if (['input', 'select', 'textarea'].includes(event.target.tagName?.toLowerCase())) return;
-  if (key === 'escape' && (usingIncense() || incensePending)) { event.preventDefault(); cancelIncense(); return; }
-  if (key === 'escape' && (approachingPondSeat || pondSeatById(player.seat))) {
-    event.preventDefault();
-    if (approachingPondSeat) stopTravel();
-    else leavePondSeat();
-    return;
-  }
   if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
     event.preventDefault();
-    if (!usingIncense()) keys.add(key);
+    if (!usingIncense() && (!event.repeat || keys.has(key))) keys.add(key);
   }
   if (key === ' ' && event.target.closest('button')) return;
-  const shortcut = ({ 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
+  const shortcut = ({ f: interact, 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
   if (shortcut) {
     event.preventDefault();
     if (!event.repeat) shortcut();
@@ -1487,9 +1585,26 @@ byId('beads').onclick = () => openPractice('beads');
 byId('moktak').onclick = () => openPractice('moktak');
 byId('practice-close').onclick = closePractice;
 byId('practice-auto').onclick = () => setMoktakAuto(!moktakAuto);
-byId('panel-close').onclick = () => panel.close();
-panel.addEventListener('click', (event) => { if (event.target === panel) panel.close(); });
-panel.addEventListener('close', () => { updateMapDot = undefined; });
+byId('panel-close').onclick = () => closePanel();
+panel.addEventListener('click', (event) => { if (event.target === panel) closePanel(); });
+function restorePanelFocus() {
+  if (panel.open || !panelOpener) return;
+  updateMapDot = undefined;
+  if (world && frame) nearbyPlace();
+  const opener = panelOpener;
+  panelOpener = undefined;
+  const fallback = practiceMode ? instrument : canvas;
+  const canReturn = opener instanceof HTMLElement && opener !== document.body &&
+    !panel.contains(opener) && opener.isConnected && opener.getClientRects().length;
+  (canReturn ? opener : fallback).focus({ preventScroll: true });
+}
+
+function closePanel() {
+  panel.close();
+  restorePanelFocus();
+}
+
+panel.addEventListener('close', restorePanelFocus);
 byId('exit').onclick = leave;
 byId('support').onclick = () => showPanel('공양미 보태기', '<p>원본 산사의 후원 메뉴는 공식 사이트에서 확인할 수 있어요.</p><p><a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사 열기 ↗</a></p>');
 byId('loading-practice').onclick = () => {
@@ -1507,10 +1622,16 @@ async function boot() {
     const { createWorld } = await import('./world.mjs');
     byId('progress').value = 3;
     world = createWorld(canvas, { room: 'maru' });
+    placesInWorld = walkingTargets();
     byId('loading-practice').hidden = true;
     byId('enter').onclick = start;
     byId('progress').value = 4;
-    start();
+    if (practiceMode) {
+      byId('entry-message').textContent = '돌길을 걸을 준비가 되었어요.';
+      byId('progress').hidden = true;
+      byId('enter').textContent = '산사 들어가기';
+      byId('enter').hidden = false;
+    } else start();
   } catch (error) {
     console.error(error);
     byId('entry-message').textContent = '풍경을 불러오지 못했어요. 3D를 지원하는 브라우저에서 다시 시도해 주세요.';

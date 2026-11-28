@@ -217,6 +217,7 @@ export function createCafePanel({ panel, showPanel, requestCoffee, soundVolume, 
   panel.addEventListener('close', () => { if (!panel.open) cleanUp(); });
   return {
     open,
+    openInvitation,
     update(next) { state = next; render(); },
     showError(code) { notice(messages[code] ?? '커피를 다시 확인해 주세요.'); },
   };

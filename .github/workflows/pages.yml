@@ -1,0 +1,53 @@
+name: Publish the solo walk
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'public/**'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/configure-pages@v5
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Check static site
+        run: |
+          for module in public/*.mjs; do node --check "$module"; done
+          node --input-type=module -e "import { SOLO_MODE } from './public/runtime-mode.mjs'; if (!SOLO_MODE) process.exit(1)"
+          for model in public/assets/*.glb; do test "$(head -c 4 "$model")" = 'glTF'; done
+          test -s public/index.html
+          test -s public/vendor/THREE-LICENSE.txt
+          test -s public/assets/BUDDHA-LICENSE.txt
+          test -s public/assets/SOUND-LICENSES.txt
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: public
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

@@ -430,13 +430,13 @@ async function updatePresence(request, response) {
   }
 
   const taken = seat !== null && [...connection.channel.clients].some((other) => other !== connection && other.player?.seat === seat);
-  connection.player = { id: connection.id, x, z, angle, action: taken && pondSeat ? 'idle' : action, seat: taken ? (connection.player?.seat ?? null) : seat };
-  accountForBows(connection, connection.player, taken ? undefined : bows, performance.now());
-  schedulePeers(connection.channel);
   if (taken) {
-    response.writeHead(409, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify({ seat }));
+    sendJSON(response, 409, { seat });
     return;
   }
+  connection.player = { id: connection.id, x, z, angle, action, seat };
+  accountForBows(connection, connection.player, bows, performance.now());
+  schedulePeers(connection.channel);
   response.writeHead(204).end();
 }
 
@@ -732,7 +732,14 @@ async function serveFile(request, response, pathname) {
 const server = createServer(async (request, response) => {
   try {
     const { pathname, searchParams } = new URL(request.url, 'http://localhost');
-    if (pathname === '/api/presence' && request.method === 'GET') {
+    if (pathname === '/runtime-mode.mjs' && (request.method === 'GET' || request.method === 'HEAD')) {
+      response.writeHead(200, {
+        'Content-Type': mediaTypes['.mjs'],
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      response.end(request.method === 'HEAD' ? undefined : 'export const SOLO_MODE = false;\n');
+    } else if (pathname === '/api/presence' && request.method === 'GET') {
       startPresence(response, searchParams);
     } else if (pathname === '/api/presence' && request.method === 'POST') {
       await updatePresence(request, response);

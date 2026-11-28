@@ -3,7 +3,7 @@ import { BOW_ACTION_DURATION, BOW_CYCLE_DURATION, CUSHION_COLUMNS, CUSHION_ROWS,
 import { WORK_HAT, WORK_PICKUP, WORK_DROP } from './work-layout.mjs';
 import { BELL_PAVILION, BELL_APPROACH, BELL_REACH, PAGODA, PAGODA_APPROACH, PAGODA_BOW_DURATION } from './outdoor-rituals.mjs';
 import { buildAutumnFoliage } from './autumn-foliage.mjs';
-import { POND_BENCHES, POND_CENTER, POND_DESTINATION, pondAllowsWalking, pondBenchForSeat, pondFloorHeight, nearPondWater } from './pond-layout.mjs';
+import { POND_BENCHES, POND_CENTER, POND_DESTINATION, pondAllowsWalking, pondBenchForSeat, pondSeatById, pondFloorHeight, nearPondWater } from './pond-layout.mjs';
 import { createPonds } from './pond-scene.mjs';
 import { VILLAGE_LAYOUT_OFFSET, RIVER_START_Z, RIVER_END_Z, RIVER_BANK_WIDTH, RIVER_BRIDGES, RIVER_APPROACH, riverSection, riverDistance, isRiverBlocked, riverTerrainHeight, riverBridgeHeight, riverWalkHeight, riverCrossingWaypoints } from './river-layout.mjs';
 
@@ -223,8 +223,9 @@ function gradientSky(renderer) {
     const gradient = ctx.createLinearGradient(0, 0, 0, height);
     gradient.addColorStop(0, '#426587');
     gradient.addColorStop(0.30, '#6083a5');
-    gradient.addColorStop(0.43, '#7197b5');
-    gradient.addColorStop(0.53, '#8db1c7');
+    gradient.addColorStop(0.34, '#7da5ba');
+    gradient.addColorStop(0.48, '#adc3c7');
+    gradient.addColorStop(0.52, '#d3d4c5');
     gradient.addColorStop(0.70, '#b7c5c4');
     gradient.addColorStop(1, '#c7c8aa');
     ctx.fillStyle = gradient;
@@ -474,6 +475,8 @@ function createHall(scene, renderer) {
   for (const x of [-10.25, -8.35, -6.4, -4.5, 4.5, 6.4, 8.35, 10.25]) {
     lattice(temple, mats, x, -11.17);
   }
+  box(temple, mats.dark, 0, 5.97, 4.19, 3.58, 1.06, .17);
+  box(temple, templeSign(renderer, '청연당'), 0, 5.97, 4.29, 3.45, .96, .036);
   const mural = hallFacade(temple, mats, renderer);
   return { temple, mats, mural };
 }
@@ -591,12 +594,16 @@ function cafeDeckHeight(x, z) {
 const GATE_X = 2.8;
 const GATE_Z = 22.0;
 const GATE_POST_SPAN = 2.6;
-const ENTRY = { x: -2.04, z: 25.8 };
+const ENTRY = { x: 2.35, z: 17.65 };
+const GUIDE = Object.freeze({
+  id: 'guide', name: '도담 동자승', x: .22, z: 11.55, reach: 2.75, labelHeight: 2.14,
+  approach: Object.freeze({ x: 1.75, z: 12.95 }),
+});
 const EXTERIOR_BOUNDS = { minX: -63.8, maxX: 66.2, minZ: -82.95, maxZ: 37.05 };
 const HALL_BOUNDS = { minX: -10.4, maxX: 10.4, minZ: -6.07, maxZ: 9.4 };
 const DESTINATIONS = {
   entrance: ENTRY,
-  hall: { x: 0, z: -3.89 },
+  hall: { x: 1.65, z: 2.85 },
   cafe: { x: CAFE_PICKUP.x, z: CAFE_PICKUP.z },
   trail: { x: -15 + VILLAGE_LAYOUT_OFFSET.x, z: -52 + VILLAGE_LAYOUT_OFFSET.z },
   pond: POND_DESTINATION,
@@ -1112,7 +1119,7 @@ function dustyVerge(scene, renderer) {
 }
 
 function entryFlagstones(scene, renderer) {
-  const slabTexture = speckledStone(renderer, '#868981', ['#393e3860', '#d2c9ae50', '#a0a6943d', '#615f5433', '#d4d6c529']);
+  const slabTexture = speckledStone(renderer, '#a8aaa2', ['#393e3860', '#d2c9ae50', '#a0a6943d', '#615f5433', '#d4d6c529']);
   const rock = material(0xffffff, { map: slabTexture, vertexColors: true });
   const seams = { positions: [], indices: [] };
   APPROACH_PROFILE.forEach(([z, left, right], i) => {
@@ -1201,24 +1208,39 @@ function outdoorGroundHeight(x, z, base = 0) {
   return height - Math.max(0, height - deck + 0.035) * grade;
 }
 
+// The navigable rectangle stays inland. Each river section ends in a low,
+// curving shore beyond the walk bounds instead of a straight terrain edge.
+function islandEdges(z) {
+  const north = THREE.MathUtils.smoothstep(-z, 84, 108);
+  const south = THREE.MathUtils.smoothstep(z, 38, 64);
+  const taper = Math.max(north, south);
+  return [
+    -73 - 3.8 * Math.cos(z * .059) - 1.5 * Math.sin(z * .19) + 34 * taper,
+    76 + 3.8 * Math.sin(z * .069 + 1.2) + 1.7 * Math.cos(z * .16) - 24 * taper,
+  ];
+}
+
 function landscapeTerrain() {
   const positions = [];
   const uv = [];
   const indices = [];
-  const stations = [-135, -118, -102, RIVER_START_Z - 0.015];
+  const stations = [-109, -107, -103, -99, RIVER_START_Z - 0.015];
   const intervals = Math.ceil((RIVER_END_Z - RIVER_START_Z) / 0.31);
   for (let i = 0; i <= intervals; i++) stations.push(THREE.MathUtils.lerp(RIVER_START_Z, RIVER_END_Z, i / intervals));
-  stations.push(RIVER_END_Z + 0.015, 38, 57, 76);
+  for (let z = RIVER_END_Z + .015; z <= 64; z += 1.2) stations.push(z);
   const outerBank = Array.from({ length: 23 }, (_, i) => THREE.MathUtils.lerp(-9.2, -1.65, i / 22));
   const bankOffsets = [...outerBank, -1.30, -0.99, -0.77, -0.54, -0.32, -0.12, 0.04, 0.33, 0.63];
-  const rowWidth = bankOffsets.length * 2 + 3;
+  const rowWidth = bankOffsets.length * 2 + 9;
   stations.forEach((z, row) => {
     const section = riverSection(z);
     const left = bankOffsets.map(offset => section.x - section.halfWidth + offset);
     const right = bankOffsets.map(offset => section.x + section.halfWidth - offset).reverse();
-    const points = [-110, ...left, section.x, ...right, 118];
+    const [west, east] = islandEdges(z);
+    const points = [west - 2, west, west + 1.7, west + 4, ...left, section.x, ...right, east - 4, east - 1.7, east, east + 2];
     points.forEach((x, col) => {
-      positions.push(x, outdoorGroundHeight(x, z) - 0.045, z);
+      const shoreDistance = Math.min(x - west, east - x, (z + 107) - 1.4 * Math.sin(x * .10), (62 - z) - 2.1 * Math.cos(x * .084));
+      const coastY = THREE.MathUtils.lerp(-1.45, 0, THREE.MathUtils.smoothstep(shoreDistance, -2.1, 3.6));
+      positions.push(x, outdoorGroundHeight(x, z) - .045 + coastY, z);
       uv.push((x + 75) / 150, (75 - z) / 150);
       if (!(row && col)) return;
       const a = row * rowWidth + col;
@@ -1241,7 +1263,41 @@ function nearShelterCanopy(x, z) {
   return withinEllipse(x, z, POND_CENTER.x, POND_CENTER.z, 12.1, 11.75);
 }
 
-function landscape(scene, renderer) {
+function outerWaters(scene) {
+  const sea = new THREE.PlaneGeometry(490, 405);
+  sea.rotateX(-Math.PI / 2);
+  mesh(scene, sea, material(0x71a9ae, { roughness: .77 }), 0, -.68, -22, 1, 1, 1);
+  const random = randomGenerator(92117);
+  const islands = [], trees = [], glints = [];
+  for (const [x, z, width, height, depth] of [
+    [112, -11, 16, 4.4, 9], [131, -39, 22, 5.8, 10], [111, 54, 13, 2.9, 6],
+    [-105, -22, 21, 4.5, 8], [-119, 12, 11, 2.9, 5], [-51, 85, 15, 3.3, 7],
+    [73, 91, 22, 3.1, 7], [-57, -127, 14, 3.8, 6],
+  ]) {
+    // An asymmetric line of overlapping hills leaves a few low saddles
+    // and headlands in the sea silhouette.
+    const ink = 0x657e76;
+    islands.push([x, -1.9, z, width, height, depth, .31, 0, ink]);
+    islands.push([x + width * .32, -.95, z - depth * .58, width * .73, height * 1.18, depth * .65, .35, -.09, ink]);
+    for (let i = 0; i < 10; i++) {
+      const t = (i - 4.5) / 5;
+      const size = .55 + random() * 1.15;
+      trees.push([x + t * width * .85, -1.9 + height * Math.sqrt(1 - t*t), z + random() * 1.6,
+        size * .77, size * 1.5, size * .83, random() * TAU, 0, i % 2 ? 0x4c6d63 : 0x617c6f]);
+    }
+  }
+  for (let i = 0; i < 520; i++) {
+    const x = random() * 300 - 150, z = random() * 231 - 121;
+    const [west, east] = islandEdges(z);
+    if (x > west - 2 && x < east + 2 && z > -109 && z < 64) continue;
+    glints.push([x, -.675, z, .3 + random() ** 2 * 3.9, .006, .025 + random() * .052, .1, 0]);
+  }
+  batch(scene, lowSphere, material(0xffffff, {flatShading:true}), islands);
+  batch(scene, new THREE.ConeGeometry(1, 1, 6), material(0xffffff), trees);
+  batch(scene, lowSphere, material(0xb2ccc6), glints);
+}
+
+function landscape(scene, renderer, blockers) {
   const terrainRandom = randomGenerator(1307);
   const groundMap = texture(renderer, 256, 256, (ctx, width, height) => {
     ctx.fillStyle = '#9a8463';
@@ -1255,6 +1311,7 @@ function landscape(scene, renderer) {
   const floor = mesh(scene, landscapeTerrain(), material(0xffffff, { map: groundMap }), 0, 0, 0, 1, 1, 1);
   floor.name = '산사 지형';
   floor.receiveShadow = true;
+  outerWaters(scene);
   dustyVerge(scene, renderer);
   entryFlagstones(scene, renderer);
 
@@ -1293,6 +1350,8 @@ function landscape(scene, renderer) {
     if (!keepTree) {
       trunks.pop();
       crowns.length = crownStart;
+    } else {
+      blockers.tree(x, z, h, h * .22);
     }
   }
   for (let i = 0; i < 260; i++) {
@@ -1313,6 +1372,23 @@ function landscape(scene, renderer) {
       const tuft = [x + blade * 0.05, height * 0.47, z + random() * 0.075, 0.022 + random() * 0.025, height, 0.028, random() * TAU, blade * 0.30, grassColors[i % grassColors.length]];
       if (!inCafeApron(x, z) && !inRitualYard(x, z) && !clearWaterScenery(tuft[0], tuft[2], 0.37)) grasses.push(tuft);
     }
+  }
+  // Clumps of wind-combed grass follow the outside bank, with gaps to
+  // keep the distant water and islands visible from the bridge landing.
+  for (let i = 0; i < 640; i++) {
+    const z = -78 + random() * 110;
+    const [west, east] = islandEdges(z);
+    const sign = i % 3 ? 1 : -1;
+    const margin = 1.5 + random() * 16;
+    const x = sign > 0 ? east - margin : west + margin;
+    if (riverDistance(x, z) < 3) continue;
+    const tint = grassColors[i % grassColors.length];
+    const h = .21 + random() * .41;
+    for (let blade = -2; blade <= 2; blade++) {
+      grasses.push([x + blade * .047, h * .41, z, .046, h, .037, .37, blade * .17 - .15, tint]);
+    }
+    if (i % 13 === 0) shrubs.push([x, .19, z, .8 + random(), .64, .75, random() * TAU, .08, 0x849368]);
+    if (i % 17 === 0) rocks.push([x + .5, .14, z + .65, 1.1, .37, .89, random() * TAU, .11, 0x9b9882]);
   }
   batch(scene, new THREE.CylinderGeometry(0.37, 1, 1, 7), material(0xffffff), trunks);
   batch(scene, lowSphere, material(0xffffff, { flatShading: true }), crowns);
@@ -1629,7 +1705,7 @@ function mountains(parent) {
   }
 }
 
-function gateSign(renderer) {
+function templeSign(renderer, title) {
   return material(0xffffff, { map: texture(renderer, 512, 160, (ctx, width, height) => {
     ctx.fillStyle = '#37493c';
     ctx.fillRect(0, 0, width, height);
@@ -1637,10 +1713,10 @@ function gateSign(renderer) {
     ctx.strokeStyle = '#9d9876';
     ctx.strokeRect(12, 11, width - 24, height - 22);
     ctx.fillStyle = '#dccaa3';
-    ctx.font = '800 107px "Malgun Gothic", "Noto Sans KR", sans-serif';
+    ctx.font = title === '산사' ? 'bold 107px system-ui, sans-serif' : 'bold 103px "Nanum Myeongjo", "AppleMyungjo", serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('산사', width * 0.5, height * 0.51);
+    ctx.fillText(title, width * 0.5, height * 0.51);
   }) });
 }
 
@@ -1673,7 +1749,7 @@ function createGate(parent, renderer, mats) {
   for (let i = -16; i <= 16; i++) gateRafters.push([i * 0.233, 3.754, 0, 0.054, 0.072, 2.43]);
   batch(gate, boxGeometry, grain, gateRafters);
   box(gate, timber, 0, 3.24, 0.348, 2.18, 0.71, 0.09);
-  box(gate, gateSign(renderer), 0, 3.24, 0.397, 2.10, 0.65, 0.024);
+  box(gate, templeSign(renderer, '산사'), 0, 3.24, 0.397, 2.10, 0.65, 0.024);
 }
 
 function speckledStone(renderer, base, flecks) {
@@ -1986,7 +2062,7 @@ function animateBell(bell, elapsed) {
   bell.brass.rotation.z = -0.017 * Math.sin(resonance * 13) * Math.exp(-2.0 * resonance);
 }
 
-function autumnMaples(parent) {
+function autumnMaples(parent, blockers) {
   const random = randomGenerator(1189);
   const branches = material(0x665442);
   const leafMaterial = material(0xffffff, { flatShading: true });
@@ -2001,6 +2077,7 @@ function autumnMaples(parent) {
   for (const [mapleX, z, h, color] of placements) {
     const x = cafeSightlineX(mapleX, z);
     if (clearWaterScenery(x, z, 1) || nearShelterCanopy(x, z)) continue;
+    blockers.tree(x, z, h, h * .26);
     const bend = (random() - 0.5) * 0.65;
     beamBetween(parent, branches, [x, 0, z], [x + bend * 0.55, h * 0.48, z - 0.13], 0.14 + h * 0.028, branchesGeometry).castShadow = true;
     beamBetween(parent, branches, [x + bend * 0.55, h * 0.45, z - 0.13], [x + bend, h * 0.72, z - 0.27], 0.139, branchesGeometry).castShadow = true;
@@ -2033,8 +2110,12 @@ function autumnMaples(parent) {
   batch(parent, new THREE.ConeGeometry(1, 1, 4), material(0xffffff), tuft);
 }
 
-function entryFoliage(parent) {
+function entryFoliage(parent, blockers) {
   const trees = [
+    { x: -4.92, z: 12.7, height: 6.0, spread: 3.76, lean: {x:1.33,z:.22}, palette: 'amber', density: 1.08 },
+    { x: 8.35, z: 13.65, height: 5.9, spread: 3.51, lean: {x:-1.25,z:.26}, palette: 'scarlet', density: 1.12 },
+    { x: 17.3, z: -7.75, height: 7.4, spread: 3.2, lean: {x:-.36,z:-.45}, palette: 'scarlet', density: .71 },
+    { x: 13.0, z: -23.8, height: 6.6, spread: 2.9, lean: {x:.53,z:.17}, palette: 'amber', density: .68 },
     { x: -13.6, z: 5.15, height: 9.25, spread: 3.63, lean: { x: -0.70, z: -0.24 }, palette: 'scarlet', density: 1.18 },
     { x: -20.5, z: 6.15, height: 8.3, spread: 3.91, lean: { x: 0.24, z: 0.56 }, palette: 'ochre', density: 1.20 },
     { x: -19.4, z: -1.20, height: 9.8, spread: 4.26, lean: { x: 0.70, z: -0.35 }, palette: 'amber', density: 1.01 },
@@ -2043,7 +2124,25 @@ function entryFoliage(parent) {
     { x: 12.00, z: 10.40, height: 8.35, spread: 3.52, lean: { x: 0.33, z: -0.42 }, palette: 'pale', density: 1.12 },
     { x: 16.45, z: 7.15, height: 8.90, spread: 3.34, lean: { x: -0.36, z: -0.46 }, palette: 'gold', density: 1.02 },
   ];
-  parent.add(buildAutumnFoliage(THREE, trees, { seed: 782665 }));
+  for (const tree of trees) blockers.tree(tree.x, tree.z, tree.height, tree.spread * .67);
+  parent.add(buildAutumnFoliage(THREE, trees, { seed: 782665, leafShadows: false }));
+  // Windrows of maple leaves pick out the path edge at the visitor's feet.
+  const maple = new THREE.Shape();
+  const lobes = [[0,1],[-.13,.41],[-.48,.64],[-.39,.28],[-.83,.38],[-.63,.08],[-.9,-.04],[-.22,-.28],[-.06,-.21],[0,-.81],[.055,-.21],[.25,-.27],[.82,-.04],[.60,.07],[.80,.35],[.39,.25],[.47,.65],[.12,.43]];
+  lobes.forEach(([x,y],index) => index ? maple.lineTo(x,y) : maple.moveTo(x,y));
+  maple.closePath();
+  const leaf = new THREE.ShapeGeometry(maple);
+  leaf.rotateX(-Math.PI / 2);
+  const leaves = [], random = randomGenerator(16407);
+  for (let i = 0; i < 465; i++) {
+    const z = 5.25 + random() * 30, [left, right] = approachEdges(z);
+    const across = random() ** 2.6 * .5;
+    const x = THREE.MathUtils.lerp(left, right, i % 2 ? across : 1 - across);
+    const size = .043 + random() * .059;
+    const tint = [0xb25e34,0xbd7d40,0xaf4930,0xc79142,0x9e633a][i % 5];
+    leaves.push([x,.022 + random() * .004,z,size,1,size,random()*TAU,0,tint]);
+  }
+  batch(parent, leaf, material(0xffffff), leaves);
 }
 
 function coffeePalette() {
@@ -2494,7 +2593,53 @@ function createGardens(parent, renderer, mats) {
   return { ponds, cafe, works };
 }
 
-function avatar(scene, palette = 0xb6afa0) {
+function robeShawl() {
+  const positions = [], colors = [], indices = [];
+  const around = 36;
+  const bands = [0, .045, .082, .53, .56, .91, .955, 1];
+  const shades = [.68, 1.16, .95, 1.01, .88, .96, 1.12, .69];
+  for (let i = 0; i <= around; i++) {
+    const a = i / around * TAU;
+    const x = Math.sin(a), z = Math.cos(a);
+    // High at the left shoulder, low under the right arm.
+    const upper = .74 - .127 * x;
+    const lower = .47 + .024 * x;
+    for (let j = 0; j < bands.length; j++) {
+      const t = bands[j];
+      const y = THREE.MathUtils.lerp(upper, lower, t);
+      const radius = .225 + (.87 - y) * .19 + .018;
+      const fold = .009 * Math.sin(7 * a + .6 * t) * t;
+      positions.push((radius + fold) * x, y, (radius * .78 + fold) * z);
+      const tone = shades[j] * (.93 + .07 * Math.sin(a * 7 + t * .6));
+      colors.push(tone, tone, tone);
+      if (i && j) {
+        const k = positions.length / 3 - 1, n = bands.length;
+        indices.push(k - n - 1, k, k - 1, k - n - 1, k - n, k);
+      }
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+const shawlGeometry = robeShawl();
+const scalpGeometry = roundGeometry.clone();
+const scalpPosition = scalpGeometry.attributes.position;
+const skinTone = new THREE.Color(0xe9b690), scalpTone = new THREE.Color(0xa89985);
+const scalpColors = [];
+const scalpMix = new THREE.Color();
+for (let i = 0; i < scalpPosition.count; i++) {
+  const t = THREE.MathUtils.smoothstep(scalpPosition.getY(i) - .50 * scalpPosition.getZ(i), -.14, .74);
+  scalpMix.copy(skinTone).lerp(scalpTone, t * .68);
+  scalpColors.push(scalpMix.r, scalpMix.g, scalpMix.b);
+}
+scalpGeometry.setAttribute('color', new THREE.Float32BufferAttribute(scalpColors, 3));
+
+function avatar(scene, palette = 0xb6afa0, cloth = 0x997d55) {
   const root = new THREE.Group();
   const body = new THREE.Group();
   const torso = new THREE.Group();
@@ -2514,8 +2659,7 @@ function avatar(scene, palette = 0xb6afa0) {
   const shoe = material(0x686251);
   const eye = material(0x352820);
   const ankle = material(0xc8ba9c);
-  const apron = material(0xd8be75);
-  const apronEdge = material(0xa99a63);
+  const apron = material(cloth, { vertexColors: true, side: THREE.DoubleSide });
 
   const legs = [];
   const arms = [];
@@ -2546,17 +2690,15 @@ function avatar(scene, palette = 0xb6afa0) {
   cylinder(torso, seam, 0, 0.561 - TORSO_PIVOT, 0, 0.274, 0.056, 0.218);
   tube(torso, whites, [[-0.153, 0.885, 0.08], [-0.086, 0.79, 0.173], [0.076, 0.67, 0.203], [0.127, 0.605, 0.20]], 0.023, 9).position.y = -TORSO_PIVOT;
   tube(torso, whites, [[0.145, 0.885, 0.09], [0.091, 0.799, 0.171], [-0.027, 0.745, 0.195]], 0.022, 8).position.y = -TORSO_PIVOT;
-  const backCloth = box(torso, apron, 0.057, 0.598 - TORSO_PIVOT, -0.184, 0.289, 0.316, 0.044);
-  backCloth.rotation.x = 0.11;
-  backCloth.rotation.z = 0.045;
-  const fringe = box(torso, apronEdge, 0.065, 0.451 - TORSO_PIVOT, -0.203, 0.288, 0.021, 0.048);
-  fringe.rotation.z = 0.045;
-  tube(torso, apron, [[-0.151, 0.865, -0.10], [-0.09, 0.79, -0.184], [0.023, 0.68, -0.197], [0.139, 0.625, -0.19]], 0.039, 9).position.y = -TORSO_PIVOT;
+  // The kashaya crosses the shoulder and hangs around the side of the robe.
+  // The folded edges share the same mesh on all visitors.
+  mesh(torso, shawlGeometry, apron, 0, -TORSO_PIVOT, 0, 1, 1, 1);
+  tube(torso, robe, [[-.158,.861,.122],[-.199,.891,.016],[-.170,.860,-.109]], .035, 7).position.y = -TORSO_PIVOT;
 
   const head = new THREE.Group();
   head.position.set(0, 1.137 - TORSO_PIVOT, 0.025);
   torso.add(head);
-  const face = sphere(head, skin, 0, 0, 0, 0.302, 0.319, 0.26);
+  const face = mesh(head, scalpGeometry, material(0xffffff, { vertexColors: true }), 0, 0, 0, 0.302, 0.319, 0.26);
   face.castShadow = true;
   for (const side of [-1, 1]) {
     sphere(head, skin, side * 0.278, -0.051, 0.026, 0.069, 0.092, 0.061);
@@ -2738,6 +2880,46 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + 0.18 * sit + 0.31 * object.lean);
 }
 
+// Simplified solid volumes shared by camera collision and projected labels.
+// Foliage uses one trunk and crown per tree, never per-leaf mesh raycasts.
+function cameraBlockers() {
+  const boxes = [], crowns = [];
+  function box(x, y, z, width, height, depth) {
+    boxes.push(new THREE.Box3().setFromCenterAndSize(new THREE.Vector3(x,y,z), new THREE.Vector3(width,height,depth)));
+  }
+  for (const [x,z] of FIXED_POSTS) box(x, 2.55, z, .62, 5.1, .62);
+  for (const side of [-1,1]) {
+    box(side * 7.42, 3.05, 3.83, 7.15, 5.35, .36);
+    box(side * 11.1, 4.55, -3.72, .32, 2.55, 15.15);
+    box(side * 8.75, 2.60, -11.15, 4.8, 4.32, .34);
+  }
+  box(0, 3.49, -10.71, 14.65, 6.21, .29);
+  box(0, 7.88, -4.33, 25.9, 2.25, 18.0);
+  box(GATE_X, 3.96, GATE_Z, 7.95, .89, 2.61);
+  box(GATE_X, 3.26, GATE_Z + .32, 2.2, .71, .14);
+  const ray = new THREE.Ray(), hit = new THREE.Vector3();
+  function distance(from, to) {
+    const length = from.distanceTo(to);
+    ray.origin.copy(from);
+    ray.direction.subVectors(to, from).normalize();
+    let nearest = length;
+    for (const solid of boxes) {
+      if (!solid.containsPoint(from) && ray.intersectBox(solid, hit)) nearest = Math.min(nearest, from.distanceTo(hit));
+    }
+    for (const solid of crowns) {
+      if (!solid.containsPoint(from) && ray.intersectSphere(solid, hit)) nearest = Math.min(nearest, from.distanceTo(hit));
+    }
+    return nearest;
+  }
+  return {
+    distance,
+    tree(x,z,height,radius) {
+      box(x, height * .29, z, .45, height * .58, .45);
+      crowns.push(new THREE.Sphere(new THREE.Vector3(x, height * .75, z), radius));
+    }
+  };
+}
+
 export function createWorld(canvas, { room = 'maru' } = {}) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
@@ -2754,8 +2936,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   sky.renderOrder = -1000;
   sky.material.depthTest = sky.material.depthWrite = false;
   scene.add(sky);
-  scene.add(new THREE.HemisphereLight(0xe1ecf0, 0x89806a, 2.13));
-  const sunlight = new THREE.DirectionalLight(0xffe2b6, 2.08);
+  scene.add(new THREE.HemisphereLight(0xdeebf3, 0x958571, 1.89));
+  const sunlight = new THREE.DirectionalLight(0xffe3c1, 2.05);
   sunlight.position.set(-17, 27, 16);
   sunlight.target.position.set(0, 0, -2);
   scene.add(sunlight, sunlight.target);
@@ -2769,7 +2951,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   rim.position.set(0, 4, -11);
   scene.add(rim);
 
-  const terrain = landscape(scene, renderer);
+  const blockers = cameraBlockers();
+  const terrain = landscape(scene, renderer, blockers);
   mountains(scene);
   const { temple, mats, mural } = createHall(scene, renderer);
   createCushions(temple);
@@ -2783,8 +2966,8 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const tower = pagoda(outdoors, mats, renderer);
   const bell = bellPavilion(outdoors, renderer);
   sidePavilion(outdoors, mats);
-  entryFoliage(outdoors);
-  autumnMaples(outdoors);
+  entryFoliage(outdoors, blockers);
+  autumnMaples(outdoors, blockers);
   const river = createRiver(outdoors, renderer, mats);
   const { ponds, cafe, works } = createGardens(outdoors, renderer, mats);
   let disposed = false;
@@ -2822,11 +3005,24 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   });
 
   const camera = new THREE.PerspectiveCamera(53, 1, 0.12, 280);
-  const local = avatar(scene, 0xacada8);
+  const local = avatar(scene, 0x8b9394);
+  const guideAvatar = avatar(scene, 0x927f6d, 0x984f36);
+  guideAvatar.root.name = GUIDE.name;
+  const guidePose = { x: GUIDE.x, z: GUIDE.z, angle: .22, action: 'greet' };
+  const beads = [];
+  for (let i = 0; i < 18; i++) {
+    const a = i / 18 * TAU;
+    beads.push([.184 * Math.cos(a), .40 - .09 * Math.sin(a), .147 * Math.sin(a), .024, .024, .024]);
+  }
+  batch(guideAvatar.torso, lowSphere, material(0x61432c), beads);
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const others = new Map();
   const target = new THREE.Vector3(0, 1.6, 4.9);
   const viewPosition = new THREE.Vector3(0, 7.3, 16.0);
   const desired = new THREE.Vector3();
+  const pivot = new THREE.Vector3();
+  const focus = new THREE.Vector3();
+  const active = new Set();
   const ray = new THREE.Raycaster();
   const pointer = new THREE.Vector2();
   const hit = new THREE.Vector3();
@@ -2850,6 +3046,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const pondSeats = stationPickAreas(POND_BENCHES.flatMap(({ slots }) => slots.map(({ id, x, z, angle }) => [
     id, x, .62, z, .86 + .29 * Math.abs(Math.cos(angle)), .93, .86 + .29 * Math.abs(Math.sin(angle)),
   ])));
+  const guideHit = stationPickAreas([[GUIDE.id, GUIDE.x, .99, GUIDE.z, 1.06, 2.04, 1.06]]);
   const ground = new THREE.Plane(UP, 0);
   const hallFloor = new THREE.Plane(UP, -0.442);
   const cafeFloor = new THREE.Plane(UP, -CAFE_DECK_HEIGHT);
@@ -2863,8 +3060,10 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   let pondViewAmount = 0;
   let yaw = 0;
   let viewYaw = 0;
-  let elevation = 0.18;
-  let distance = 10.5;
+  let elevation, distance, manualUntil, keyStroke, keyboardGoal;
+  let keyboardDriven = false;
+  let clearArmLength = Infinity;
+  let benchYaw = 0, benchPitch = 0, benchZoom = 1;
   let first = true;
   let exterior = true;
 
@@ -2876,8 +3075,12 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   function resetCamera() {
     yaw = 0;
     viewYaw = 0;
-    elevation = exterior ? 0.18 : 0.36;
-    distance = exterior ? 10.5 : 9.3;
+    elevation = exterior ? .145 : .30;
+    distance = exterior ? 7.65 : 8.8;
+    manualUntil = 0;
+    clearArmLength = Infinity;
+    keyStroke = null;
+    keyboardGoal = undefined;
     pondView = undefined;
     pondViewAmount = 0;
     first = true;
@@ -2896,19 +3099,26 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     renderer.setSize(width, height, false);
   }
 
-  function update(dt, player, peers = []) {
+  function update(dt, player, peers = [], { autoTravel = false } = {}) {
     dt = clamp(dt || 0.016, 0.001, 0.07);
     time += dt;
+    const quiet = reducedMotion.matches;
+    const sceneryTime = quiet ? 0 : time;
     animateBell(bell, time - bellStarted);
     for (const offering of offeredIncense) if (offering.stick.visible) offering.smoke.material.uniforms.clock.value = time;
-    ponds.update(time);
-    river.update(time);
-    cafe.cat.tail.rotation.y = Math.sin(time * 1.24) * 0.20;
-    cafe.cat.head.rotation.y = Math.sin(time * 0.62) * 0.13;
+    ponds.update(sceneryTime);
+    river.update(sceneryTime);
+    cafe.cat.tail.rotation.y = Math.sin(sceneryTime * 1.24) * 0.20;
+    cafe.cat.head.rotation.y = Math.sin(sceneryTime * 0.62) * 0.13;
     stepAvatar(works.worker, works.shift, dt, time, true);
     size();
     stepAvatar(local, player, dt, time, true);
-    const active = new Set();
+    const guideDistance = Math.hypot(player.x - GUIDE.x, player.z - GUIDE.z);
+    const guideDirection = guideDistance < 5 && guideDistance > .3 ? Math.atan2(player.x - GUIDE.x, player.z - GUIDE.z) : .22;
+    const guideTurn = guideDirection - guidePose.angle;
+    guidePose.angle += Math.atan2(Math.sin(guideTurn), Math.cos(guideTurn)) * (1 - Math.exp(-3 * dt));
+    stepAvatar(guideAvatar, guidePose, dt, sceneryTime, true);
+    active.clear();
     for (const peer of peers) {
       if (peer.id === player.id) continue;
       active.add(peer.id);
@@ -2928,45 +3138,70 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       }
     }
 
-    const follow = first ? 1 : 1 - Math.exp(-5.5 * dt);
+    const manual = performance.now() < manualUntil;
+    const walking = player.action === 'walk';
+    if (!quiet && !manual && walking && (autoTravel || (keyboardDriven && keyboardGoal !== undefined))) {
+      const heading = autoTravel ? player.angle + Math.PI : keyboardGoal;
+      const delta = heading - yaw;
+      const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
+      yaw += clamp(turn * (1 - Math.exp(-2.65 * dt)), -1.12 * dt, 1.12 * dt);
+    }
+    if (!keyboardDriven) keyStroke = null;
+    keyboardDriven = false;
+
+    const follow = first ? 1 : 1 - Math.exp(-(quiet ? 14 : 7) * dt);
     const entranceDistance = Math.hypot(player.x - ENTRY.x, player.z - ENTRY.z);
-    const entranceFocus = exterior ? 1 - THREE.MathUtils.smoothstep(entranceDistance, 1.5, 8.9) : 0;
-    const fov = THREE.MathUtils.lerp(camera.aspect < 1 ? 62 : 53, 64, Math.max(entranceFocus, pondViewAmount));
-    if (camera.fov !== fov) {
+    const entranceFocus = exterior && !manual ? 1 - THREE.MathUtils.smoothstep(entranceDistance, 1.5, 8.9) : 0;
+    const portrait = camera.aspect < 1;
+    const seated = player.pondSeatView ? pondSeatById(player.seat) : undefined;
+    if (seated && seated !== pondView) {
+      pondView = seated;
+      benchYaw = benchPitch = 0;
+      benchZoom = 1;
+    }
+    pondViewAmount = quiet ? Number(Boolean(seated)) : clamp(pondViewAmount + (seated ? dt / .9 : -dt / .9), 0, 1);
+    const benchBlend = pondViewAmount * pondViewAmount * (3 - 2 * pondViewAmount);
+    const fov = THREE.MathUtils.lerp(portrait ? 60 : 51, portrait ? 63 : 57, Math.max(entranceFocus, benchBlend));
+    if (Math.abs(camera.fov - fov) > .025) {
       camera.fov = fov;
       camera.updateProjectionMatrix();
     }
     const cafeDistance = Math.hypot(player.x - CAFE_PICKUP.x, player.z - CAFE_PICKUP.z);
     const cafeFocus = 1 - THREE.MathUtils.smoothstep(cafeDistance, 2.4, 5.2);
     const supplyDistance = Math.min(Math.hypot(player.x - WORK_HAT.x, player.z - WORK_HAT.z), Math.hypot(player.x - WORK_PICKUP.x, player.z - WORK_PICKUP.z));
-    const supplyFocus = 1 - THREE.MathUtils.smoothstep(supplyDistance, 1.25, 5.0);
-    const framingYaw = yaw + 1.36 * supplyFocus + 0.108 * entranceFocus;
-    const framedElevation = elevation + 0.010 * entranceFocus;
-    const framedDistance = distance * (1 - 0.29 * cafeFocus - 0.22 * supplyFocus - 0.365 * entranceFocus);
-    const leadDistance = Math.min(3.35, framedDistance * (exterior ? 0.224 : 0.31));
-    const nearAltar = clamp((player.z + 5) / 6, 0.0, 1);
-    const lead = leadDistance * (0.45 + nearAltar * 0.55);
-    const seated = player.pondSeatView ? pondBenchForSeat(player.seat) : undefined;
-    if (seated) pondView = seated;
-    pondViewAmount = clamp(pondViewAmount + (seated ? dt / .82 : -dt / 1.35), 0, 1);
-    const benchBlend = pondViewAmount * pondViewAmount * (3 - 2 * pondViewAmount);
-    const benchFloor = pondView ? floorHeight(pondView.x, pondView.z) : 0;
-    desired.set(player.x - Math.sin(framingYaw) * lead, local.root.position.y + (exterior ? 1.89 : 1.55), player.z - Math.cos(framingYaw) * lead);
-    if (pondView && benchBlend > 0) desired.lerp(screen.set(pondView.x, benchFloor + .36, pondView.z), benchBlend);
-    target.lerp(desired, follow);
-    const portraitScale = camera.aspect < 1 ? 0.83 : 1;
-    const adjustedDistance = framedDistance * portraitScale;
-    const horizontal = Math.cos(framedElevation) * adjustedDistance;
-    desired.set(target.x + Math.sin(framingYaw) * horizontal, target.y + Math.sin(framedElevation) * adjustedDistance, target.z + Math.cos(framingYaw) * horizontal);
+    const supplyFocus = manual || quiet ? 0 : 1 - THREE.MathUtils.smoothstep(supplyDistance, 1.25, 5.0);
+    const framedYaw = yaw + 1.36 * supplyFocus + .105 * entranceFocus;
+    const framedDistance = distance * (1 - .17 * cafeFocus - .15 * supplyFocus - .115 * entranceFocus);
+    const lead = Math.min(2.35, framedDistance * .24);
+    const sin = Math.sin(framedYaw), cos = Math.cos(framedYaw);
+    pivot.set(player.x, local.root.position.y + 1.44, player.z);
+    focus.set(player.x - sin * lead, pivot.y + (exterior ? .13 : .08), player.z - cos * lead);
+    const horizontal = Math.cos(elevation) * framedDistance;
+    desired.set(focus.x + sin * horizontal, focus.y + Math.sin(elevation) * framedDistance, focus.z + cos * horizontal);
     if (supplyFocus > 0 && player.z < -13.28 && Math.abs(desired.x) < 12.8) desired.z = Math.min(desired.z, -13.28);
-    if (desired.y > 5.95 && desired.z < 4.46 && desired.z > -13.5 && Math.abs(desired.x) < 13.2) desired.y = 5.95;
     desired.z = Math.max(exterior ? EXTERIOR_BOUNDS.minZ - 12 : -10.2, desired.z);
     if (pondView && benchBlend > 0) {
-      screen.set(pondView.x + 5.6 * Math.sin(pondView.angle), benchFloor + 2.8, pondView.z + 5.6 * Math.cos(pondView.angle));
+      const y = floorHeight(pondView.x, pondView.z);
+      const facing = pondView.angle;
+      // Offset to the sitter's shoulder so the view includes both the lotus
+      // pond ahead and the corner of the bench in the near foreground.
+      const arm = facing + benchYaw;
+      const back = (portrait ? 3.8 : 3.6) * benchZoom;
+      const shoulder = (portrait ? .72 : 1.65) * benchZoom;
+      screen.set(pondView.x + Math.sin(facing) * 3.6, y + .79, pondView.z + Math.cos(facing) * 3.6);
+      focus.lerp(screen, benchBlend);
+      screen.set(pondView.x - Math.sin(arm) * back + Math.cos(arm) * shoulder, y + 2.27 + benchPitch,
+        pondView.z - Math.cos(arm) * back - Math.sin(arm) * shoulder);
       desired.lerp(screen, benchBlend);
-    }
+    } else if (!seated) pondView = undefined;
+    target.lerp(focus, follow);
     viewPosition.lerp(desired, follow);
-    camera.position.copy(viewPosition);
+    const armLength = pivot.distanceTo(viewPosition);
+    const available = blockers.distance(pivot, viewPosition);
+    const permitted = available < armLength ? Math.max(.10, available - .20) : armLength;
+    // Retract before the obstruction can fill the frame, then ease back out.
+    clearArmLength = permitted <= clearArmLength ? permitted : THREE.MathUtils.lerp(clearArmLength, permitted, follow);
+    camera.position.lerpVectors(pivot, viewPosition, clearArmLength / Math.max(armLength, .001));
     camera.lookAt(target);
     sky.position.copy(camera.position);
     viewYaw = Math.atan2(viewPosition.x - target.x, viewPosition.z - target.z);
@@ -3054,11 +3289,14 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   }
 
   function project(x, z, y = 1.67) {
-    screen.set(x, floorHeight(x, z) + y, z).project(camera);
+    screen.set(x, floorHeight(x, z) + y, z);
+    const range = screen.distanceTo(camera.position);
+    const occluded = blockers.distance(camera.position, screen) < range - .12;
+    screen.project(camera);
     return {
       x: (screen.x + 1) * 0.5 * width,
       y: (1 - screen.y) * 0.5 * height,
-      visible: screen.z >= -1 && screen.z <= 1 && Math.abs(screen.x) < 1.12 && Math.abs(screen.y) < 1.08
+      visible: !occluded && screen.z >= -1 && screen.z <= 1 && Math.abs(screen.x) < 1 && Math.abs(screen.y) < 1
     };
   }
 
@@ -3102,6 +3340,12 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     update,
     moveTarget,
     pickPeer,
+    guide: GUIDE,
+    pickGuide(clientX, clientY) {
+      if (!pickStation(guideHit, clientX, clientY)) return false;
+      screen.set(GUIDE.x, floorHeight(GUIDE.x, GUIDE.z) + 1.27, GUIDE.z);
+      return blockers.distance(camera.position, screen) >= screen.distanceTo(camera.position) - .15;
+    },
     pickWork(clientX, clientY) { return pickStation(workTargetBounds, clientX, clientY); },
     pickIncense(clientX, clientY) { return pickStation(incenseTargets, clientX, clientY); },
     pickPondSeat(clientX, clientY) { return pickStation(pondSeats, clientX, clientY); },
@@ -3182,6 +3426,14 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       return { x: from.x, z: from.z };
     },
     walkVector(dx, dz) {
+      keyboardDriven = true;
+      // Latch the heading for a diagonal stroke. Feeding the changing view
+      // yaw back into a held sideways/back key makes the camera orbit forever.
+      const stroke = (dx + 1) * 3 + dz + 1;
+      if (stroke !== keyStroke) {
+        keyStroke = stroke;
+        keyboardGoal = dz < 0 && dx ? viewYaw - dx * .34 : undefined;
+      }
       const size = Math.hypot(dx, dz) || 1;
       return { x: (dx * Math.cos(viewYaw) + dz * Math.sin(viewYaw)) / size, z: (-dx * Math.sin(viewYaw) + dz * Math.cos(viewYaw)) / size };
     },
@@ -3204,7 +3456,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       };
       const fog = scene.fog;
       const pixelRatio = renderer.getPixelRatio();
-      const visibility = [local, ...others.values()].map(({ root }) => [root, root.visible]);
+      const visibility = [local, guideAvatar, ...others.values()].map(({ root }) => [root, root.visible]);
       try {
         scene.fog = null;
         for (const [root] of visibility) root.visible = false;
@@ -3221,11 +3473,23 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       }
     },
     orbit(dx, dy) {
+      manualUntil = performance.now() + 3800;
+      keyStroke = null;
+      if (pondViewAmount > .5) {
+        benchYaw -= dx * .007;
+        benchPitch = clamp(benchPitch + dy * .012, -.75, 2.1);
+        return;
+      }
       yaw -= dx * 0.007;
       elevation = clamp(elevation + dy * 0.005, 0.11, 0.96);
     },
     zoom(delta) {
-      distance = clamp(distance * Math.exp(delta * 0.00092), 5.4, 20);
+      manualUntil = performance.now() + 3800;
+      if (pondViewAmount > .5) {
+        benchZoom = clamp(benchZoom * Math.exp(delta * .00092), .72, 2.1);
+        return;
+      }
+      distance = clamp(distance * Math.exp(delta * .00092), 4.8, 16);
     },
     dispose
   };
