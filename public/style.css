@@ -75,7 +75,6 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 .room-button small { opacity: .85; font-size: 11px; letter-spacing: .06em; }
 .room-button svg { width: 13px; height: 13px; opacity: .7; }
 .hud-right { display: grid; justify-items: end; gap: 10px; pointer-events: none; }
-.rice { font-size: 19px; line-height: 1; }
 .pill { padding: 0 15px; min-height: 43px; border-radius: 99px; font-size: 12px; }
 .hint { order: -1; margin: 0; padding: 6px 12px; max-width: calc(100vw - 28px); border-radius: 20px; font-size: 12px; line-height: 1.45; text-align: center; word-break: keep-all; background: #243329d6; color: #fff9e8; pointer-events: none; }
 .hint.dim, .action-area:has(#interact:not([hidden])) .hint { display: none; }

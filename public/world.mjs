@@ -547,7 +547,6 @@ const HALL_ENTRANCE = { x: 0, z: 4.98 };
 const INCENSE_STAND_Z = -4.8;
 const INCENSE_BOWL = { x: 0.23, y: 0.715, z: INCENSE_STAND_Z + 0.2065 };
 const INCENSE_DISPLAY_LIMIT = Math.ceil(INCENSE_BURN_DURATION / INCENSE_SEQUENCE_DURATION);
-const OFFERTORY = { x: 2.65, z: -6.88 };
 const CAFE_ORIGIN = { x: 14.55, z: 13.86, yaw: -0.26 };
 const CAFE_DECK_HEIGHT = 0.30;
 const CAFE_PICKUP = { x: 14.03, z: 15.82, angle: Math.PI - 0.26 };
@@ -950,7 +949,7 @@ function incenseSmoke(parent, seed, strength = 1) {
   return smoke;
 }
 
-function incenseStation(temple, renderer) {
+function incenseStation(temple) {
   const walnut = material(0x4b3426);
   const edge = material(0x6c533a);
   const support = material(0x6a695b);
@@ -995,25 +994,6 @@ function incenseStation(temple, renderer) {
     offered.push({ stick, smoke });
   }
 
-  const { x, z } = OFFERTORY;
-  box(temple, support, x, 0.468, z, 0.78, 0.071, 0.68);
-  box(temple, walnut, x, 0.738, z, 0.66, 0.51, 0.57).castShadow = true;
-  box(temple, edge, x, 0.999, z, 0.72, 0.052, 0.61);
-  box(temple, bronze, x, 1.028, z, 0.28, 0.009, 0.075);
-  box(temple, material(0x221a15), x, 1.034, z, 0.228, 0.005, 0.040);
-  for (const dx of [-0.278, 0.278]) box(temple, bronze, x + dx, 0.72, z + 0.293, 0.03, 0.42, 0.024);
-  const inscription = texture(renderer, 256, 112, (ctx, width, height) => {
-    ctx.fillStyle = '#493529';
-    ctx.fillRect(0, 0, width, height);
-    ctx.strokeStyle = '#9b8054';
-    ctx.strokeRect(10, 9, width - 20, height - 18);
-    ctx.fillStyle = '#c1a474';
-    ctx.font = '700 48px "Malgun Gothic", "Noto Sans KR", sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('복전함', width / 2, height / 2);
-  });
-  box(temple, material(0xffffff, { map: inscription }), x, 0.78, z + 0.299, 0.405, 0.205, 0.012);
   return offered;
 }
 
@@ -2964,7 +2944,7 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   const { temple, mats, mural } = createHall(scene, renderer);
   createCushions(temple);
   const { plinth, statue, companions } = createAltar(temple, mats);
-  const offeredIncense = incenseStation(temple, renderer);
+  const offeredIncense = incenseStation(temple);
   createLanterns(temple, mats);
   const outdoors = new THREE.Group();
   scene.add(outdoors);
@@ -3048,7 +3028,6 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
   ]);
   const incenseTargets = stationPickAreas([
     ['incense', 0, 0.69, INCENSE_STAND_Z, 2.50, 0.53, 0.78],
-    ['support', OFFERTORY.x, 0.76, OFFERTORY.z, 0.78, 0.59, 0.69],
   ]);
   const pondSeats = stationPickAreas(POND_BENCHES.flatMap(({ slots }) => slots.map(({ id, x, z, angle }) => [
     id, x, .62, z, .86 + .29 * Math.abs(Math.cos(angle)), .93, .86 + .29 * Math.abs(Math.sin(angle)),
@@ -3374,7 +3353,6 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
     hallEntrance: HALL_ENTRANCE,
     incenseApproach: INCENSE_APPROACH,
     incenseExit: INCENSE_EXIT,
-    offeringBox: OFFERTORY,
     setIncenseOfferings(offerings) {
       if (Array.isArray(offerings)) {
         const slots = new Set(offerings.map((entry, index) => Number.isInteger(entry?.slot) ? entry.slot : index));

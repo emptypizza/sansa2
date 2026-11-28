@@ -9,7 +9,7 @@
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23345346'/%3E%3Cpath d='M4 16q8-1 12-9 4 8 12 9M8 16h16M10 17v8h12v-8M6 25h20' fill='none' stroke='%23fff5da' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="./style.css">
   <script type="importmap">{"imports":{"three":"./vendor/three.module.min.js","three/addons/":"./vendor/addons/"}}</script>
-  <script type="module" src="./app.mjs"></script>
+  <script type="module" src="./app.mjs?v=660bb96f13"></script>
 </head>
 <body>
   <main id="game" aria-label="산사">
@@ -26,7 +26,6 @@
       </div>
       <div class="hud-right">
         <div class="glass cluster">
-          <button id="support" class="icon-button" aria-label="공양미 보태기" aria-haspopup="dialog"><span class="rice">🍚</span></button>
           <button id="sound" class="icon-button sound" aria-label="소리 켜기" aria-pressed="false" data-icon="mute"></button>
           <button id="settings" class="icon-button" aria-label="설정" aria-haspopup="dialog" data-icon="settings"></button>
         </div>
@@ -41,7 +40,6 @@
       <div class="nearby-actions">
         <button id="pond-capture" class="glass pill pond-capture" hidden><span data-icon="camera"></span>사진 저장</button>
         <button id="interact" class="glass pill" hidden></button>
-        <button id="incense-support" class="glass pill" hidden>복전함</button>
       </div>
       <div id="incense-queue" class="glass pill incense-queue" hidden>
         <output id="incense-status" aria-live="polite"></output>

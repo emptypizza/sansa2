@@ -1242,8 +1242,6 @@ function nearbyPlace() {
   button.hidden = !near;
   if (near && button.textContent !== near.label) button.textContent = near.label;
   byId('pond-capture').hidden = busy || !player.pondSeatView;
-  const box = world.offeringBox;
-  byId('incense-support').hidden = busy || !box || (near?.id !== 'incense' && distance(box) > 2.5);
 }
 
 function interact() {
@@ -1516,9 +1514,7 @@ function tapWorld(clientX, clientY) {
     else goTo(world.guide.approach, true);
     return;
   }
-  const incense = world?.pickIncense?.(clientX, clientY);
-  if (incense === 'incense') { offerIncense(); return; }
-  if (incense === 'support') { byId('support').click(); return; }
+  if (world?.pickIncense?.(clientX, clientY) === 'incense') { offerIncense(); return; }
   const pondSeat = world?.pickPondSeat?.(clientX, clientY);
   const bench = pondBenchForSeat(pondSeat);
   if (bench && Math.hypot(player.x - bench.x, player.z - bench.z) <= 14) {
@@ -1690,7 +1686,6 @@ jumpButton?.addEventListener('click', (event) => {
 byId('interact').onclick = interact;
 byId('pond-capture').onclick = () => capture('산사-호숫가.png');
 byId('incense-cancel').onclick = cancelIncense;
-byId('incense-support').onclick = () => byId('support').click();
 byId('drink-coffee').onclick = drinkCoffee;
 byId('places').onclick = showMap;
 byId('rooms').onclick = showRooms;
@@ -1724,7 +1719,6 @@ function closePanel() {
 
 panel.addEventListener('close', restorePanelFocus);
 byId('exit').onclick = leave;
-byId('support').onclick = () => showPanel('공양미 보태기', '<p>원본 산사의 후원 메뉴는 공식 사이트에서 확인할 수 있어요.</p><p><a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사 열기 ↗</a></p>');
 byId('loading-practice').onclick = () => {
   byId('game').classList.add('beads-only');
   entry.hidden = true;
@@ -1737,7 +1731,7 @@ async function boot() {
   try {
     byId('entry-message').textContent = '산사의 풍경을 불러오고 있어요.';
     byId('progress').value = 2;
-    const { createWorld } = await import('./world.mjs');
+    const { createWorld } = await import('./world.mjs?v=4e570744f3');
     byId('progress').value = 3;
     world = createWorld(canvas, { room: 'maru' });
     placesInWorld = walkingTargets();
