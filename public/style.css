@@ -20,6 +20,7 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 #game { overflow: clip; }
 #world { display: block; cursor: grab; touch-action: none; }
 #world:active { cursor: grabbing; }
+#jump { display: none; }
 #walk-stick {
   position: absolute;
   z-index: 2;
@@ -238,6 +239,26 @@ select { background: #3f4536; border: 1px solid #f7f4d63b; border-radius: 10px; 
 @media (pointer: coarse) {
   .touch-hint { display: inline; }
   .desktop-hint { display: none; }
+}
+@media (any-pointer: coarse) {
+  #jump {
+    position: fixed;
+    z-index: 2;
+    right: max(16px, env(safe-area-inset-right));
+    bottom: calc(var(--bottom) + 132px);
+    display: grid;
+    place-content: center;
+    justify-items: center;
+    gap: 2px;
+    width: 56px;
+    height: 56px;
+    border-radius: 50%;
+    font-size: 11px;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  #jump:active { background: #526c57; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }

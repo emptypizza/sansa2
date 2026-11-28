@@ -412,10 +412,11 @@ async function updatePresence(request, response) {
   }
   const state = await readJSON(request, response);
   if (!state) return;
-  const { x, z, angle = 0, action = 'idle', seat = null, bows } = state;
+  const { x, z, angle = 0, action = 'idle', seat = null, bows, jumpHeight = 0 } = state;
   const pondSeat = Number.isInteger(seat) && pondSeatById(seat);
   const validCoordinate = (value) => Number.isFinite(value) && Math.abs(value) <= 10_000;
   if (![x, z].every(validCoordinate) || !Number.isFinite(angle) ||
+      !Number.isFinite(jumpHeight) || jumpHeight < 0 || jumpHeight > 2 ||
       typeof action !== 'string' || !/^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(action) ||
       (bows !== undefined && (!Number.isSafeInteger(bows) || bows < 0)) ||
       (seat !== null && (!Number.isInteger(seat) || (!CUSHIONS[seat] && !pondSeat))) ||
@@ -434,7 +435,7 @@ async function updatePresence(request, response) {
     sendJSON(response, 409, { seat });
     return;
   }
-  connection.player = { id: connection.id, x, z, angle, action, seat };
+  connection.player = { id: connection.id, x, z, angle, action, seat, jumpHeight };
   accountForBows(connection, connection.player, bows, performance.now());
   schedulePeers(connection.channel);
   response.writeHead(204).end();

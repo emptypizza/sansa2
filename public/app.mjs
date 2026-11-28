@@ -28,6 +28,7 @@ const icons = {
   settings: '<path d="M3 6h7m4 0h7M3 17h12m4 0h2"/><circle cx="12" cy="6" r="2"/><circle cx="17" cy="17" r="2"/>',
   greet: '<path d="M12 4c1-2 3-2 3 1l.5 6 2.5 3 3 3-4 4-4-2-1-5M12 4c-1-2-3-2-3 1l-.5 6L6 14l-3 3 4 4 4-2 1-5z"/>',
   bow: '<path d="M12 3a5 5 0 1 0 .01 10A5 5 0 0 0 12 3ZM8 13l-3 2-2 5h5l2-3m6-4 3 2 2 5h-5l-2-3"/>',
+  jump: '<path d="M12 16V4m-5 5 5-5 5 5M5 19q7 3 14 0"/>',
   moktak: '<path d="M14 5c-2-3-5-3-8 0L4 8m14 3a8 8 0 1 1-16 0c0-5 3-6 8-5 5 1 8 3 8 5ZM3 12c3 2 8 3 12 1m-1-3 7-7"/>',
   beads: '<circle cx="12" cy="3.8" r="1.7"/><circle cx="18.7" cy="7.8" r="1.7"/><circle cx="19.2" cy="15.2" r="1.7"/><circle cx="12" cy="20" r="1.8"/><circle cx="4.8" cy="15.2" r="1.7"/><circle cx="5.3" cy="7.8" r="1.7"/>',
   close: '<path d="m6 6 12 12M18 6 6 18"/>',
@@ -37,6 +38,7 @@ const icons = {
 
 const byId = (id) => document.getElementById(id);
 const canvas = byId('world');
+const jumpButton = byId('jump');
 const panel = byId('panel');
 const panelContent = byId('panel-content');
 const practice = byId('practice');
@@ -86,7 +88,11 @@ document.querySelectorAll('[data-icon]').forEach((node) => setIcon(node, node.da
 const query = new URLSearchParams(location.search);
 const settings = savedSettings();
 const id = globalThis.crypto?.randomUUID?.() ?? `guest-${Date.now()}-${Math.random().toString(36).slice(2)}`;
-const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null, bows: 0 };
+const player = { id, x: 0, z: 25, angle: Math.PI, action: 'idle', seat: null, bows: 0, jumpHeight: 0 };
+const WALK_SPEED = 3.4;
+const JUMP_SPEED = 5.8;
+const GRAVITY = 17.5;
+let jump;
 let instance = Math.max(0, Math.min(CHANNEL_COUNT - 1, Number.parseInt(query.get('instance'), 10) || 0));
 const region = regions.includes(query.get('region')) ? query.get('region') : 'apac';
 let world;
@@ -141,7 +147,7 @@ let hintTimer;
 const movementCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
 const keys = new Set();
 const labels = createWorldLabels(byId('labels'), [
-  ...document.querySelectorAll('.hud .cluster, .hud-right > .pill, .action-area, #toast, #walk-stick'),
+  ...document.querySelectorAll('.hud .cluster, .hud-right > .pill, .action-area, #toast, #walk-stick, #jump'),
 ]);
 const revealedNames = new Map();
 const rejectedSeats = new Map();
@@ -552,7 +558,7 @@ function useWorkStation(station) {
 }
 
 function drinkCoffee() {
-  if (!cafeState?.held || sipUntil) return;
+  if (jump || !cafeState?.held || sipUntil) return;
   stopPagoda();
   const connection = presence;
   sipSeated = player.action === 'sit';
@@ -855,7 +861,7 @@ function showSettings() {
     <div class="setting"><label><input type="checkbox" data-toggle="background" ${settings.background ? 'checked' : ''}> 백그라운드 재생</label></div>
     <details class="setting"><summary>음원 정보</summary><p>염불소리1·목탁2 · 김용배 · 한국저작권위원회 공유마당 · CC BY 4.0. <a href="./assets/SOUND-LICENSES.txt" target="_blank" rel="noreferrer">원본과 변경 내역</a></p></details>
     <details class="setting"><summary>불상 자료</summary><p><a href="https://www.museum.go.kr/MUSEUM/contents/M0505000000.do?relicId=1116&amp;schM=view&amp;searchId=search" target="_blank" rel="noreferrer">국립중앙박물관 소장 금동불좌상·금동보살입상(덕수2116)</a>의 좌상 3D 자료 · 공공누리 제1유형. <a href="./assets/BUDDHA-LICENSE.txt" target="_blank" rel="noreferrer">변경 내역</a></p></details>
-    <details class="setting"><summary>조작 방법</summary><p>WASD·ㅈㅁㄴㅇ·방향키로 걷습니다. 휴대폰에서는 왼쪽 화면을 누른 채 밀어 걷고 오른쪽을 밀어 시점을 돌립니다. 바닥을 톡 누르면 그곳까지 걷습니다. 두 손가락을 먼저 대거나 마우스 휠을 써서 확대·축소합니다. F 가까운 행동 · Esc 닫기/멈추기 · 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
+    <details class="setting"><summary>조작 방법</summary><p>WASD·ㅈㅁㄴㅇ·방향키로 걷고 스페이스바로 점프합니다. 휴대폰에서는 왼쪽 화면을 밀어 걷고, 오른쪽의 점프 버튼으로 뛰거나 빈 곳을 밀어 시점을 돌립니다. 바닥을 톡 누르면 그곳까지 걷습니다. 두 손가락을 먼저 대거나 마우스 휠을 써서 확대·축소합니다. F 가까운 행동 · Esc 닫기/멈추기 · 1·E 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
     <button id="capture" class="panel-action">산사 사진 찍기</button>
     <p>공개 산사 체험을 바탕으로 제작한 재현 프로젝트입니다. <a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사</a></p>
   `);
@@ -887,6 +893,7 @@ function stopTravel() {
 
 function resetPosition() {
   resetMovementInput();
+  landJump();
   const start = point('entrance');
   stopPagoda();
   stopTravel();
@@ -926,6 +933,7 @@ function routeTo(destination, fromMap = false, onArrival, checkpoints = []) {
   targetArrival = onArrival;
   byId('stop-travel').hidden = !fromMap;
   byId('hint').classList.add('dim');
+  if (fromMap && !panel.open) canvas.focus({ preventScroll: true });
   return true;
 }
 
@@ -942,7 +950,7 @@ function goTo(destination, fromMap = false) {
 }
 
 function greet() {
-  if (!entry.hidden || practiceMode || usingIncense()) return;
+  if (jump || !entry.hidden || practiceMode || usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   leavePondSeat();
   stopPagoda();
@@ -962,7 +970,7 @@ function seatAvailable({ id }) {
 }
 
 function bow() {
-  if (usingIncense()) return;
+  if (jump || usingIncense()) return;
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   leavePondSeat();
   stopPagoda();
@@ -1201,7 +1209,10 @@ function walkingTargets() {
 
 function nearbyPlace() {
   const button = byId('interact');
-  const busy = occupiedWithAction();
+  const occupied = occupiedWithAction();
+  const busy = occupied || Boolean(jump);
+  const hideJump = !jumpAvailable(occupied);
+  if (jumpButton && jumpButton.hidden !== hideJump) jumpButton.hidden = hideJump;
   const distance = place => Math.hypot(player.x - place.x, player.z - place.z);
   const resting = pondBenchForSeat(player.seat);
   const seated = player.action === 'sit';
@@ -1236,7 +1247,7 @@ function nearbyPlace() {
 }
 
 function interact() {
-  if (!near || byId('interact').hidden || occupiedWithAction()) return;
+  if (jump || !near || byId('interact').hidden || occupiedWithAction()) return;
   if (near.id === 'guide') { talkToGuide(); return; }
   if (near.id === 'incense') offerIncense();
   else if (near.id === 'pond-bench') {
@@ -1313,12 +1324,12 @@ function updateLabels() {
     for (const peer of peerList) {
       if (!revealedNames.has(peer.id)) continue;
       const height = peer.action === 'bow' ? 1.25 : peer.action === 'sit' ? 1.85 : 2.04;
-      labels.place(peer.id, world.project(peer.x, peer.z, height), nickname(peer.id), '', 'peer');
+      labels.place(peer.id, world.project(peer.x, peer.z, height + (peer.jumpHeight ?? 0)), nickname(peer.id), '', 'peer');
     }
     const nearGuide = world.guide && Math.hypot(player.x - world.guide.x, player.z - world.guide.z) < 12;
     if (!player.pondSeatView && !near && !nearGuide) {
       const height = player.action === 'bow' ? 1.25 : player.action === 'sit' ? 1.48 : 2.04;
-      labels.place('self', world.project(player.x, player.z, height), '나 · ' + nickname(id), '', 'self');
+      labels.place('self', world.project(player.x, player.z, height + player.jumpHeight), '나 · ' + nickname(id), '', 'self');
     }
   }
   labels.end(revealedNames);
@@ -1329,7 +1340,35 @@ function canWalkManually() {
     !usingIncense() && !incensePending && !pondSeatById(player.seat));
 }
 
+function jumpAvailable(occupied = occupiedWithAction()) {
+  return world && entry.hidden && !document.hidden && !occupied && !pagodaWalk &&
+    player.seat === null && (player.action === 'idle' || player.action === 'walk');
+}
+
+function startJump() {
+  if (jump || !jumpAvailable()) return;
+  const moving = !target && player.action === 'walk';
+  const strength = keys.size ? 1 : walkStick.input.strength;
+  jump = { started: performance.now(), floor: world.floorHeight(player.x, player.z), speed: moving ? WALK_SPEED * strength : 0 };
+  byId('hint').classList.add('dim');
+}
+
+function landJump() {
+  jump = undefined;
+  player.jumpHeight = 0;
+}
+
+function advanceJump(now) {
+  if (!jump) return;
+  const seconds = Math.max(0, (now - jump.started) / 1000);
+  const elevation = jump.floor + seconds * (JUMP_SPEED - .5 * GRAVITY * seconds);
+  const height = elevation - world.floorHeight(player.x, player.z);
+  if (height <= 0 && seconds > 0) landJump();
+  else player.jumpHeight = Math.max(0, height);
+}
+
 function resetMovementInput() {
+  if (jump) jump.speed = 0;
   keys.clear();
   lookPointer = undefined;
   walkStick.reset();
@@ -1372,11 +1411,13 @@ function animate(now) {
       dz = 0;
     }
   }
-  if (dx || dz) {
+  const coasting = jump && jump.speed > 0 && !target && !dx && !dz;
+  if (dx || dz || coasting) {
     const length = Math.hypot(dx, dz);
-    const direction = world.walkVector && !target ? world.walkVector(dx, dz, !usingStick) : { x: dx / length, z: dz / length };
+    const direction = coasting ? { x: Math.sin(player.angle), z: Math.cos(player.angle) }
+      : !target ? world.walkVector(dx, dz, !usingStick) : { x: dx / length, z: dz / length };
     const limit = bounds();
-    const speed = 3.4 * (usingStick && !target ? stick.strength : 1);
+    const speed = coasting ? jump.speed : WALK_SPEED * (usingStick && !target ? stick.strength : 1);
     const velocity = Math.min(speed * dt, target ? length : Infinity);
     const desired = {
       x: Math.max(limit.minX, Math.min(limit.maxX, player.x + direction.x * velocity)),
@@ -1384,6 +1425,7 @@ function animate(now) {
     };
     const next = world.constrainMove?.(player, desired) ?? desired;
     const motion = Math.hypot(next.x - player.x, next.z - player.z);
+    if (jump) jump.speed = !target && dt > 0 ? motion / dt : 0;
     if (motion > .0001) {
       player.angle = Math.atan2(next.x - player.x, next.z - player.z);
       player.x = next.x;
@@ -1404,6 +1446,7 @@ function animate(now) {
     else if (player.action !== 'sit') player.action = 'idle';
     advanceBow(now);
   }
+  advanceJump(now);
   advanceIncense(now);
   advancePagoda(dt, now);
   nearbyPlace();
@@ -1439,6 +1482,7 @@ function start() {
 
 function leave() {
   resetMovementInput();
+  landJump();
   closePractice();
   totalBeads = 0;
   stopBowing();
@@ -1465,7 +1509,7 @@ function leave() {
 }
 
 function tapWorld(clientX, clientY) {
-  if (panel.open || practiceMode || usingIncense()) return;
+  if (jump || panel.open || practiceMode || usingIncense()) return;
   if (world?.pickGuide?.(clientX, clientY)) {
     if (occupiedWithAction() || pagodaWalk) return;
     if (near?.id === 'guide') talkToGuide();
@@ -1591,11 +1635,19 @@ document.addEventListener('keydown', (event) => {
   const code = movementCode(event);
   if (movementCodes.has(code)) {
     event.preventDefault();
-    if (canWalkManually() && (!event.repeat || keys.has(code))) keys.add(code);
+    if (canWalkManually() && (!event.repeat || keys.has(code))) {
+      keys.add(code);
+      if (event.target.closest('button')) canvas.focus({ preventScroll: true });
+    }
     return;
   }
-  if (key === ' ' && event.target.closest('button')) return;
-  const shortcut = ({ f: interact, 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
+  if (code === 'Space' || key === ' ') {
+    if (event.target.closest('button, a[href]') || event.isComposing) return;
+    event.preventDefault();
+    if (!event.repeat) startJump();
+    return;
+  }
+  const shortcut = ({ f: interact, 1: bow, e: bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
   if (shortcut) {
     event.preventDefault();
     if (!event.repeat) shortcut();
@@ -1610,6 +1662,8 @@ document.addEventListener('focusin', event => {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     resetMovementInput();
+    landJump();
+    presence?.send(player);
     if (moktakAuto) setMoktakAuto(false);
   }
   if (frame && !document.hidden) {
@@ -1625,6 +1679,14 @@ window.addEventListener('pagehide', () => {
 window.addEventListener('pageshow', (event) => { if (event.persisted && frame) join(); });
 
 byId('stop-travel').onclick = () => { stopPagoda(); stopTravel(); };
+jumpButton?.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  startJump();
+});
+jumpButton?.addEventListener('click', (event) => {
+  if (event.detail === 0) startJump();
+});
 byId('interact').onclick = interact;
 byId('pond-capture').onclick = () => capture('산사-호숫가.png');
 byId('incense-cancel').onclick = cancelIncense;

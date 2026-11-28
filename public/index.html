@@ -16,6 +16,7 @@
     <canvas id="world" tabindex="0" aria-label="청연당과 산책길이 있는 3D 산사"></canvas>
     <div id="labels" aria-hidden="true"></div>
     <div id="walk-stick" aria-hidden="true" hidden><span id="walk-stick-knob"></span></div>
+    <button type="button" id="jump" class="glass" aria-label="점프" hidden><span data-icon="jump"></span>점프</button>
 
     <header class="hud">
       <div class="glass cluster">
@@ -35,7 +36,7 @@
 
     <div id="toast" class="glass pill toast" role="status" hidden></div>
     <div class="action-area">
-      <p id="hint" class="hint"><span class="desktop-hint">WASD·ㅈㅁㄴㅇ·방향키로 걷기</span><span class="touch-hint">왼쪽을 밀어 걷기 · 오른쪽을 밀어 둘러보기</span></p>
+      <p id="hint" class="hint"><span class="desktop-hint">WASD·ㅈㅁㄴㅇ·방향키로 걷기 · 스페이스바로 점프</span><span class="touch-hint">왼쪽을 밀어 걷기 · 오른쪽을 밀어 둘러보기</span></p>
       <button id="stop-travel" class="glass pill" hidden>이동 멈추기</button>
       <div class="nearby-actions">
         <button id="pond-capture" class="glass pill pond-capture" hidden><span data-icon="camera"></span>사진 저장</button>

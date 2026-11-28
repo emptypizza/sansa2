@@ -123,11 +123,12 @@ export function connectPresence({ id, room, instance, region, onPeers, onStatus,
   });
 
   return {
-    send({ x, z, angle = 0, action = 'idle', seat = null, bows = 0 }) {
+    send({ x, z, angle = 0, action = 'idle', seat = null, bows = 0, jumpHeight = 0 }) {
       if (closed) return;
       if (latestPlayer?.x === x && latestPlayer.z === z &&
-          latestPlayer.angle === angle && latestPlayer.action === action && latestPlayer.seat === seat && latestPlayer.bows === bows) return;
-      latestPlayer = { x, z, angle, action, seat, bows };
+          latestPlayer.angle === angle && latestPlayer.action === action && latestPlayer.seat === seat &&
+          latestPlayer.bows === bows && latestPlayer.jumpHeight === jumpHeight) return;
+      latestPlayer = { x, z, angle, action, seat, bows, jumpHeight };
       pending = true;
       scheduleUpdate();
     },

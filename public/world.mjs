@@ -2737,7 +2737,7 @@ function avatar(scene, palette = 0xb6afa0, cloth = 0x997d55) {
   const incenseTrail = incenseSmoke(incense, 6, 0.75);
   const shadow = mesh(root, new THREE.CircleGeometry(0.44, 28), new THREE.MeshBasicMaterial({ color: 0x413e2a, opacity: 0.16, transparent: true, depthWrite: false }), 0, 0.009, 0, 1, 1, 0.87);
   shadow.rotation.x = -Math.PI / 2;
-  return { root, body, torso, head, arms, legs, shadow, helmet, vest, workTile, workwear: false, tileHeld: false, coffeeMount, cup, coffeeHeld: false, incense, incenseTrail, incenseSeconds: 0, incenseStartedAt: null, offering: false, sip: 0, phase: 0, pose: 0, bowElapsed: 0, bowing: false, kneel: 0, lean: 0, hands: 0, pagodaBowing: false, pagodaElapsed: 0 };
+  return { root, body, torso, head, arms, legs, shadow, helmet, vest, workTile, workwear: false, tileHeld: false, coffeeMount, cup, coffeeHeld: false, incense, incenseTrail, incenseSeconds: 0, incenseStartedAt: null, offering: false, sip: 0, phase: 0, pose: 0, jumpHeight: 0, bowElapsed: 0, bowing: false, kneel: 0, lean: 0, hands: 0, pagodaBowing: false, pagodaElapsed: 0 };
 }
 
 function prepareAltarScan(scan, scale, mirrored = false) {
@@ -2807,6 +2807,10 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   const praying = bowing || pagodaBowing || offering && ((incenseTime >= 0.26 && incenseTime < 3.3) || (incenseTime >= 9.25 && incenseTime < 11.45)) || ['pray', 'prayer', 'hapjang', 'greet', '합장', 'beads', 'chant', 'respect'].includes(action);
   const dancing = action === 'dance' || action === 'dancing' || action === '춤';
   const lerp = immediate ? 1 : 1 - Math.exp(-10 * dt);
+  // Keep the root on the terrain so the contact shadow and camera pivot stay grounded.
+  const jumpHeight = Number.isFinite(input.jumpHeight) ? Math.max(0, input.jumpHeight) : 0;
+  object.jumpHeight = immediate ? jumpHeight : THREE.MathUtils.lerp(object.jumpHeight, jumpHeight, 1 - Math.exp(-18 * dt));
+  const tuck = smooth(object.jumpHeight, 0, .80);
   const angle = input.angle ?? 0;
   root.position.x = THREE.MathUtils.lerp(root.position.x, input.x, lerp);
   root.position.z = THREE.MathUtils.lerp(root.position.z, input.z, lerp);
@@ -2826,25 +2830,26 @@ function stepAvatar(object, input, dt, time, immediate = false) {
   object.bowing = bowing;
   object.hands = bowing ? 1 : THREE.MathUtils.lerp(object.hands, praying ? 1 : 0, 1 - Math.exp(-13 * dt));
   object.phase += dt * (walking ? 7.6 + speed * 4 : 2.3);
-  const stride = walking && !seated ? Math.sin(object.phase) * (0.29 + speed * 0.20) : 0;
+  const stride = walking && !seated ? Math.sin(object.phase) * (0.29 + speed * 0.20) * (1 - tuck) : 0;
   const sit = bowing ? 0 : object.pose;
   const pondSit = pondBenchForSeat(input.seat) ? sit : 0;
   const benchHeight = seated ? (pondSit ? .24
     : CAFE_BENCHES.some(bench => Math.hypot(input.x - bench.x, input.z - bench.z) < .26) ? .16 : 0) : 0;
   const breathing = bowing ? 0 : Math.sin(time * 2.1) * 0.009;
-  body.position.y = (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean - 0.17 * incenseReach + (walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
-  torso.rotation.x = 0.04 * Number(walking) + 1.29 * object.lean + 0.47 * incenseBow + 0.55 * incenseReach + 0.18 * incenseSalute + 0.5 * pagodaLean;
+  const stepBounce = walking && !seated ? Math.abs(Math.cos(object.phase)) * 0.047 : breathing;
+  body.position.y = object.jumpHeight + (benchHeight - 0.24) * sit - 0.26 * object.kneel - 0.115 * object.lean - 0.17 * incenseReach + stepBounce * (1 - tuck) + (dancing ? Math.abs(Math.sin(time * 5)) * 0.16 : 0);
+  torso.rotation.x = .11 * tuck + 0.04 * Number(walking) + 1.29 * object.lean + 0.47 * incenseBow + 0.55 * incenseReach + 0.18 * incenseSalute + 0.5 * pagodaLean;
   torso.position.z = 0.135 * object.lean;
   body.rotation.z = dancing ? Math.sin(time * 4) * 0.26 : 0;
   head.rotation.x = 0.10 * object.lean + 0.08 * pagodaLean - (bowing ? 0 : 0.025 * Math.sin(time * 1.6));
   head.rotation.z = dancing ? Math.cos(time * 5) * 0.14 : 0;
   for (let i = 0; i < 2; i++) {
     const sign = i ? 1 : -1;
-    legs[i].rotation.x = sign * stride - .91 * sit - .41 * pondSit + 1.28 * object.kneel;
+    legs[i].rotation.x = sign * stride - (.55 + sign * .17) * tuck - .91 * sit - .41 * pondSit + 1.28 * object.kneel;
     legs[i].rotation.z = sign * (.43 * sit - .36 * pondSit + .22 * object.kneel);
-    legs[i].userData.shin.rotation.x = 1.28 * pondSit;
-    arms[i].rotation.x = -sign * stride * .66 - 1.19 * object.hands - .62 * object.lean - .38 * pondSit;
-    arms[i].rotation.z = sign * (0.12 - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
+    legs[i].userData.shin.rotation.x = (.95 + sign * .14) * tuck + 1.28 * pondSit;
+    arms[i].rotation.x = -sign * stride * .66 - (.45 - sign * .17) * tuck - 1.19 * object.hands - .62 * object.lean - .38 * pondSit;
+    arms[i].rotation.z = sign * (0.12 + .32 * tuck - 0.99 * object.hands + 0.97 * object.lean) + (dancing ? sign * (0.8 + Math.sin(time * 5) * 0.55) : 0);
   }
   object.sip = THREE.MathUtils.lerp(object.sip, sipping ? 1 : 0, 1 - Math.exp(-10 * dt));
   object.helmet.visible = wearingWorkwear;
@@ -2877,7 +2882,9 @@ function stepAvatar(object, input, dt, time, immediate = false) {
     object.incense.rotation.x = -torso.rotation.x;
     object.incenseTrail.material.uniforms.clock.value = time;
   }
-  shadow.scale.set(dancing ? 0.86 : 1, 1, 0.87 + 0.18 * sit + 0.31 * object.lean);
+  const shadowSize = 1 - .18 * tuck;
+  shadow.scale.set((dancing ? .86 : 1) * shadowSize, shadowSize, .87 + .18 * sit + .31 * object.lean);
+  shadow.material.opacity = .16 - .08 * tuck;
 }
 
 // Simplified solid volumes shared by camera collision and projected labels.
