@@ -1,0 +1,37 @@
+{
+  "url": "http://127.0.0.1:4174/sansa2/",
+  "browser": "158.0.8127.38",
+  "fallback": false,
+  "mode": "혼자 산책 중",
+  "roomPanel": "돌길을 걷고 청연당에서 수행하거나 연못 벤치에서 사진을 남겨 보세요. 예불은 한국 시간 새벽 5시와 저녁 6시에 시작합니다.\n\n채널 방문객, 공동 향 올리기, 커피 내리기, 기와 공사는 Node 서버로 운영하는 산사에서 이용할 수 있어요.",
+  "chant": [
+    {
+      "src": "/sansa2/assets/temple-chant.mp3",
+      "seconds": 0.261333,
+      "ready": 4
+    }
+  ],
+  "samplePlayback": [
+    {
+      "seconds": 0.55,
+      "context": "running",
+      "loop": false
+    },
+    {
+      "seconds": 0.55,
+      "context": "running",
+      "loop": false
+    }
+  ],
+  "subpathAssets": {
+    "/sansa2/assets/hall-mural.jpg": 304,
+    "/sansa2/assets/buddha.glb": 200,
+    "/sansa2/assets/bodhisattva.glb": 200,
+    "/sansa2/assets/moktak.mp3": 200,
+    "/sansa2/assets/temple-chant.mp3": 200
+  },
+  "apiRequests": [],
+  "httpErrors": [],
+  "jsErrors": [],
+  "failedRequests": []
+}

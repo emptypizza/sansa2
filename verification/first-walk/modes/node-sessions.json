@@ -1,0 +1,44 @@
+{
+  "browser": "158.0.8127.38",
+  "viewport": "850 × 560",
+  "sharedChannel": 19,
+  "spawn": {
+    "x": 2.35,
+    "z": 17.65
+  },
+  "visitors": "2/50",
+  "walkBroadcast": {
+    "x": 2.314329928160778,
+    "z": 17.311534401194177,
+    "action": "walk",
+    "seat": null
+  },
+  "peerTap": "고요한 햇살",
+  "seatRace": {
+    "seat": 21,
+    "approved": 204,
+    "rejected": 409
+  },
+  "bowBroadcast": {
+    "x": 1.65,
+    "z": 2.22,
+    "action": "bow",
+    "seat": 21
+  },
+  "afterExit": "1/50",
+  "afterReentry": "2/50",
+  "recoveredSeat": 21,
+  "pondSeatRace": {
+    "deniedSeat": 104,
+    "rejected": 409,
+    "approvedSeats": [
+      104,
+      105
+    ]
+  },
+  "pageErrors": [],
+  "gameCommit": "feb7d3efd1823eca51992765c4473f0f43787388",
+  "server": "Node 24.22.3, http://127.0.0.1:4186/",
+  "clients": "Two isolated desktop Chrome browser contexts, same server channel",
+  "raceMethod": "Both players pressed the on-screen action. The browser test released the two seat POST requests together."
+}

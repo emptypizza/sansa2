@@ -1,0 +1,57 @@
+{
+  "url": "http://127.0.0.1:4174/sansa2/",
+  "profile": "mobile",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "deviceScaleFactor": 1,
+  "browser": "158.0.8127.38",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+  "checks": [
+    {
+      "name": "greeting completes before guide interaction"
+    },
+    {
+      "name": "guide round trip, cancel, hall cushion, bow and bead",
+      "details": {
+        "closedFocus": "interact",
+        "cushion": 21
+      }
+    },
+    {
+      "name": "pond route, photo download and stand",
+      "details": {
+        "seat": 104,
+        "pixelWidth": 390,
+        "pixelHeight": 844,
+        "bytes": 333451
+      }
+    },
+    {
+      "name": "two-finger zoom without locomotion"
+    },
+    {
+      "name": "re-entry and refresh",
+      "details": {
+        "apiRequests": 0,
+        "pageErrors": 0,
+        "failedResources": 0
+      }
+    }
+  ],
+  "assets": [
+    {
+      "path": "/sansa2/assets/hall-mural.jpg",
+      "status": 200
+    },
+    {
+      "path": "/sansa2/assets/bodhisattva.glb",
+      "status": 200
+    },
+    {
+      "path": "/sansa2/assets/buddha.glb",
+      "status": 200
+    }
+  ]
+}

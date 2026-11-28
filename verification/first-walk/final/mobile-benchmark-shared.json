@@ -1,0 +1,44 @@
+{
+  "url": "http://localhost:4173/",
+  "profile": "mobile",
+  "viewport": {
+    "width": 390,
+    "height": 844
+  },
+  "deviceScaleFactor": 1,
+  "browser": "158.0.8127.38",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+  "checks": [
+    {
+      "name": "from standing point of seat 104 toward southern bridge",
+      "details": {
+        "from": {
+          "x": 29.14577226556405,
+          "z": -14.766824342249084
+        },
+        "toAfter120Frames": {
+          "x": 32.444174911840186,
+          "z": -8.755891847482621
+        },
+        "frames": 120,
+        "fps": 60,
+        "medianMs": 16.7,
+        "p95Ms": 16.7
+      }
+    }
+  ],
+  "assets": [
+    {
+      "path": "/assets/hall-mural.jpg",
+      "status": 200
+    },
+    {
+      "path": "/assets/buddha.glb",
+      "status": 200
+    },
+    {
+      "path": "/assets/bodhisattva.glb",
+      "status": 200
+    }
+  ]
+}

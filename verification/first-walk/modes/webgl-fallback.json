@@ -1,0 +1,11 @@
+{
+  "url": "http://127.0.0.1:4174/sansa2/",
+  "browser": "158.0.8127.38",
+  "fallback": true,
+  "beads": "1",
+  "focus": "loading-practice",
+  "apiRequests": [],
+  "httpErrors": [],
+  "jsErrors": [],
+  "failedRequests": []
+}

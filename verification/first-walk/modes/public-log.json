@@ -1,0 +1,61 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "gameCommit": "feb7d3efd1823eca51992765c4473f0f43787388",
+  "actionsRun": "https://github.com/emptypizza/sansa2/actions/runs/46106349968",
+  "actionsConclusion": "success",
+  "browser": "Chrome 158.0.8127.38",
+  "viewport": {
+    "width": 390,
+    "height": 844,
+    "touchEmulation": true
+  },
+  "mode": "혼자 산책 중",
+  "muteOnEntry": true,
+  "reenteredAndRefreshed": true,
+  "publicFiles": {
+    "http200AndMatchingReleaseSha256": 33,
+    "total": 33,
+    "licenses": [
+      "assets/BUDDHA-LICENSE.txt",
+      "assets/SOUND-LICENSES.txt",
+      "vendor/THREE-LICENSE.txt"
+    ]
+  },
+  "browserAssets": {
+    "/sansa2/assets/hall-mural.jpg": 200,
+    "/sansa2/assets/buddha.glb": 200,
+    "/sansa2/assets/bodhisattva.glb": 200,
+    "/sansa2/assets/temple-chant.mp3": 206,
+    "/sansa2/assets/moktak.mp3": 200
+  },
+  "chantPlayback": [
+    {
+      "src": "/sansa2/assets/temple-chant.mp3",
+      "seconds": 0.256,
+      "ready": 4
+    }
+  ],
+  "moktakSamples": [
+    {
+      "seconds": 0.55,
+      "context": "running",
+      "loop": false
+    },
+    {
+      "seconds": 0.55,
+      "context": "running",
+      "loop": false
+    }
+  ],
+  "apiRequests": 0,
+  "failedRequests": [],
+  "httpErrors": [],
+  "jsErrors": [],
+  "disabledWebGL": {
+    "beadCountAfterOneTap": 1,
+    "focusAfterClosing": "loading-practice",
+    "apiRequests": 0,
+    "failedRequests": [],
+    "jsErrors": []
+  }
+}
