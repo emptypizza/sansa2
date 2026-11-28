@@ -62,6 +62,7 @@ python3 -m http.server 4174 --bind 127.0.0.1 --directory "$staging_dir"
 - Three.js r180은 [MIT 라이선스](public/vendor/THREE-LICENSE.txt)로 포함됩니다.
 - 청연당의 불상은 [국립중앙박물관 덕수2116 3D 자료](public/assets/BUDDHA-LICENSE.txt)를 사용합니다.
 - 청연당 뒤편의 [불화](public/assets/hall-mural.jpg)는 아미타삼존도 구도와 연꽃·구름 문양을 참고해 생성한 이미지입니다.
-- 염불과 목탁은 [김용배의 공유마당 음원](public/assets/SOUND-LICENSES.txt)을 사용합니다.
+- 염불과 목탁은 [김용배의 공유마당 저작권 무료 음원](public/assets/SOUND-LICENSES.txt)을 사용합니다.
 - [배달 초대 카드 삽화](public/assets/coffee-invitation.jpg)는 가을 산사에서 동자승과 고양이가 커피를 건네는 장면으로 생성했습니다.
 - 원본 서비스와 제작자에 대한 정보는 [산사](https://sansatemple.com/)와 [토스 인터뷰](https://toss.im/apps-in-toss/blog/sansa)에서 확인할 수 있습니다.
+- 원작자에게 경의를 보냅니다.
