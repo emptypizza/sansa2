@@ -688,8 +688,14 @@ function showPanel(title, html) {
   byId('panel-close').focus();
 }
 
+function occupiedWithAction() {
+  const now = performance.now();
+  return Boolean(panel.open || practiceMode || bowSession || usingIncense() || incensePending ||
+    approachingPondSeat || greetUntil > now || sipUntil > now);
+}
+
 function talkToGuide() {
-  if (near?.id !== 'guide' || panel.open || practiceMode || bowSession || usingIncense()) return;
+  if (near?.id !== 'guide' || occupiedWithAction() || pagodaWalk) return;
   stopTravel();
   greetUntil = 0;
   const guide = world.guide;
@@ -1183,7 +1189,7 @@ function walkingTargets() {
 
 function nearbyPlace() {
   const button = byId('interact');
-  const busy = Boolean(practiceMode || panel.open || usingIncense() || bowSession || approachingPondSeat || sipUntil > performance.now());
+  const busy = occupiedWithAction();
   const distance = place => Math.hypot(player.x - place.x, player.z - place.z);
   const resting = pondBenchForSeat(player.seat);
   const seated = player.action === 'sit';
@@ -1218,7 +1224,7 @@ function nearbyPlace() {
 }
 
 function interact() {
-  if (!near || byId('interact').hidden || practiceMode || panel.open || usingIncense() || bowSession) return;
+  if (!near || byId('interact').hidden || occupiedWithAction()) return;
   if (near.id === 'guide') { talkToGuide(); return; }
   if (near.id === 'incense') offerIncense();
   else if (near.id === 'pond-bench') {
@@ -1458,7 +1464,8 @@ for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type,
   touchDistance = undefined;
   if (tracked && !dragging && type === 'pointerup') {
     if (panel.open || practiceMode || usingIncense()) return;
-    if (!bowSession && !pagodaWalk && world?.pickGuide?.(event.clientX, event.clientY)) {
+    if (world?.pickGuide?.(event.clientX, event.clientY)) {
+      if (occupiedWithAction() || pagodaWalk) return;
       if (near?.id === 'guide') talkToGuide();
       else goTo(world.guide.approach, true);
       return;
