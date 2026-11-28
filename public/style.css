@@ -17,8 +17,45 @@ button[aria-pressed=true] { background-color: rgb(242 231 178 / .22); color: #ff
 [hidden] { display: none !important; }
 svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 #game, #world, #labels { position: fixed; inset: 0; width: 100%; height: 100%; }
+#game { overflow: clip; }
 #world { display: block; cursor: grab; touch-action: none; }
 #world:active { cursor: grabbing; }
+#walk-stick {
+  position: absolute;
+  z-index: 2;
+  width: 108px;
+  height: 108px;
+  transform: translate(-50%, -50%);
+  border: 1.5px solid rgb(255 249 224 / .78);
+  border-radius: 50%;
+  background: rgb(32 50 41 / .43);
+  box-shadow: 0 0 0 1px rgb(24 38 29 / .48), 0 3px 10px rgb(20 32 24 / .19);
+  pointer-events: none;
+}
+#walk-stick::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  color: rgb(255 248 225 / .85);
+  box-shadow: 0 -45px, 45px 0, 0 45px, -45px 0;
+}
+#walk-stick-knob {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 34px;
+  height: 34px;
+  transform: translate(-50%, -50%) translate(var(--stick-x, 0px), var(--stick-z, 0px));
+  border: 1.5px solid #fff8df;
+  border-radius: 50%;
+  background: rgb(227 224 198 / .85);
+  box-shadow: 0 1px 4px rgb(20 33 24 / .65);
+}
 #labels { pointer-events: none; overflow: hidden; }
 .nameplate { position: absolute; transform: translate(-50%, -100%); padding: 5px 10px; border-radius: 14px; color: #fff9e9; background: #27372cea; white-space: nowrap; box-shadow: 0 2px 6px #131b1740; line-height: 1.35; }
 .nameplate b { font-size: 12px; font-weight: 600; }
@@ -39,11 +76,12 @@ svg { width: 18px; height: 18px; display: block; fill: none; stroke: currentColo
 .hud-right { display: grid; justify-items: end; gap: 10px; pointer-events: none; }
 .rice { font-size: 19px; line-height: 1; }
 .pill { padding: 0 15px; min-height: 43px; border-radius: 99px; font-size: 12px; }
-.hint { order: -1; margin: 0; padding: 6px 12px; border-radius: 20px; font-size: 12px; background: #243329d6; color: #fff9e8; pointer-events: none; white-space: nowrap; }
+.hint { order: -1; margin: 0; padding: 6px 12px; max-width: calc(100vw - 28px); border-radius: 20px; font-size: 12px; line-height: 1.45; text-align: center; word-break: keep-all; background: #243329d6; color: #fff9e8; pointer-events: none; }
 .hint.dim, .action-area:has(#interact:not([hidden])) .hint { display: none; }
 .touch-hint { display: none; }
 .toast { z-index: 6; position: fixed; left: 50%; bottom: calc(var(--bottom) + 120px); transform: translateX(-50%); display: grid; place-content: center; max-width: calc(100% - 30px); text-align: center; }
-.action-area { z-index: 4; position: fixed; bottom: var(--bottom); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 7px; }
+.action-area { z-index: 4; position: fixed; bottom: var(--bottom); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 7px; pointer-events: none; }
+.action-area > :is(button, nav, .nearby-actions, .incense-queue) { pointer-events: auto; }
 #interact { min-height: 44px; font-size: 14px; font-weight: 650; background: #fcf5df; color: #263e30; border-color: #fff9ef; box-shadow: 0 2px 10px #15221842; }
 @media (hover: hover) and (pointer: fine) {
   #interact::before { content: 'F'; display: inline-grid; width: 20px; height: 20px; place-items: center; border: 1px solid #4b655b63; border-radius: 5px; margin-right: 8px; font: 600 11px system-ui; vertical-align: 1px; }

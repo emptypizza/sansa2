@@ -3425,14 +3425,16 @@ export function createWorld(canvas, { room = 'maru' } = {}) {
       if (isWalkable(from.x, z, bounds)) return { x: from.x, z };
       return { x: from.x, z: from.z };
     },
-    walkVector(dx, dz) {
-      keyboardDriven = true;
-      // Latch the heading for a diagonal stroke. Feeding the changing view
-      // yaw back into a held sideways/back key makes the camera orbit forever.
-      const stroke = (dx + 1) * 3 + dz + 1;
-      if (stroke !== keyStroke) {
-        keyStroke = stroke;
-        keyboardGoal = dz < 0 && dx ? viewYaw - dx * .34 : undefined;
+    walkVector(dx, dz, fromKeyboard = true) {
+      if (fromKeyboard) {
+        keyboardDriven = true;
+        // Latch a discrete key stroke once. A continuous thumb-stick direction
+        // uses the current camera frame without steering the camera itself.
+        const stroke = (dx + 1) * 3 + dz + 1;
+        if (stroke !== keyStroke) {
+          keyStroke = stroke;
+          keyboardGoal = dz < 0 && dx ? viewYaw - dx * .34 : undefined;
+        }
       }
       const size = Math.hypot(dx, dz) || 1;
       return { x: (dx * Math.cos(viewYaw) + dz * Math.sin(viewYaw)) / size, z: (-dx * Math.sin(viewYaw) + dz * Math.cos(viewYaw)) / size };

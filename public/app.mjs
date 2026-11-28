@@ -1,3 +1,4 @@
+import { createWalkStick } from './walk-stick.mjs';
 import { createWorldLabels } from './world-labels.mjs';
 import { createAudio } from './audio.mjs';
 import { connectPresence } from './presence.mjs';
@@ -137,13 +138,19 @@ let syncingPrayer = false;
 let toastTimer;
 let lastPrayCheck = 0;
 let hintTimer;
+const movementCodes = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowLeft', 'ArrowDown', 'ArrowRight']);
 const keys = new Set();
 const labels = createWorldLabels(byId('labels'), [
-  ...document.querySelectorAll('.hud .cluster, .hud-right > .pill, .action-area, #toast'),
+  ...document.querySelectorAll('.hud .cluster, .hud-right > .pill, .action-area, #toast, #walk-stick'),
 ]);
 const revealedNames = new Map();
 const rejectedSeats = new Map();
-const pointers = new Map();
+let lookPointer;
+const walkStick = createWalkStick({
+  canvas, pad: byId('walk-stick'), canWalk: canWalkManually, onTap: tapWorld,
+  onOrbit: (dx, dy) => world?.orbit(dx, dy),
+  onZoom: delta => world?.zoom(delta),
+});
 const pagodaTraffic = createPagodaTraffic();
 const bounds = () => world?.bounds ?? { minX: -14, maxX: 14, minZ: -6.07, maxZ: 36 };
 const cafe = createCafePanel({
@@ -334,7 +341,7 @@ function offerIncense() {
   stopBowing();
   stopTravel();
   greetUntil = 0;
-  keys.clear();
+  resetMovementInput();
   player.action = 'idle';
   performIncense('join');
 }
@@ -435,6 +442,7 @@ function startPagoda(fromMap = false) {
   closePractice();
   greetUntil = 0;
   player.action = 'idle';
+  resetMovementInput();
   const outsideGate = fromMap && player.z >= PAGODA.z + 10;
   const startNear = outsideGate ? PAGODA_APPROACH : player;
   const checkpoints = outsideGate ? [{ x: -4.7, z: PAGODA.z + 9.05 }, { x: PAGODA.x, z: PAGODA.z + 8.7 }] : [];
@@ -674,8 +682,7 @@ function stopChant() {
 }
 
 function showPanel(title, html) {
-  keys.clear();
-  pointers.clear();
+  resetMovementInput();
   if (!panel.open) panelOpener = document.activeElement;
   panel.classList.remove('guide-panel');
   const mapPanel = title === '산사 둘러보기';
@@ -848,7 +855,7 @@ function showSettings() {
     <div class="setting"><label><input type="checkbox" data-toggle="background" ${settings.background ? 'checked' : ''}> 백그라운드 재생</label></div>
     <details class="setting"><summary>음원 정보</summary><p>염불소리1·목탁2 · 김용배 · 한국저작권위원회 공유마당 · CC BY 4.0. <a href="./assets/SOUND-LICENSES.txt" target="_blank" rel="noreferrer">원본과 변경 내역</a></p></details>
     <details class="setting"><summary>불상 자료</summary><p><a href="https://www.museum.go.kr/MUSEUM/contents/M0505000000.do?relicId=1116&amp;schM=view&amp;searchId=search" target="_blank" rel="noreferrer">국립중앙박물관 소장 금동불좌상·금동보살입상(덕수2116)</a>의 좌상 3D 자료 · 공공누리 제1유형. <a href="./assets/BUDDHA-LICENSE.txt" target="_blank" rel="noreferrer">변경 내역</a></p></details>
-    <details class="setting"><summary>조작 방법</summary><p>바닥 클릭 또는 방향키·WASD로 이동합니다. 드래그로 시점을 돌리고 휠이나 두 손가락으로 확대합니다. F 가까운 행동 · Esc 닫기/멈추기 · 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
+    <details class="setting"><summary>조작 방법</summary><p>WASD·ㅈㅁㄴㅇ·방향키로 걷습니다. 휴대폰에서는 왼쪽 화면을 누른 채 밀어 걷고 오른쪽을 밀어 시점을 돌립니다. 바닥을 톡 누르면 그곳까지 걷습니다. 두 손가락을 먼저 대거나 마우스 휠을 써서 확대·축소합니다. F 가까운 행동 · Esc 닫기/멈추기 · 1·E·Space 절하기 · 2 염주 · 3 합장 · 5 목탁 · P 사진 찍기.</p></details>
     <button id="capture" class="panel-action">산사 사진 찍기</button>
     <p>공개 산사 체험을 바탕으로 제작한 재현 프로젝트입니다. <a href="https://sansatemple.com/" target="_blank" rel="noreferrer">원본 산사</a></p>
   `);
@@ -879,6 +886,7 @@ function stopTravel() {
 }
 
 function resetPosition() {
+  resetMovementInput();
   const start = point('entrance');
   stopPagoda();
   stopTravel();
@@ -944,6 +952,7 @@ function greet() {
   }
   stopTravel();
   stopBowing();
+  resetMovementInput();
   greetUntil = performance.now() + 1750;
   audio.play('greet');
 }
@@ -967,6 +976,7 @@ function bow() {
     if (bowSession.phase !== 'finish') { stopBowing(); stopTravel(); }
     return;
   }
+  resetMovementInput();
   closePractice();
   stopTravel();
   greetUntil = 0;
@@ -1112,7 +1122,7 @@ function openPractice(mode) {
   if (workState?.holding) { status('들고 있는 기와를 먼저 내려놓으세요.'); return; }
   if (practiceMode === mode) { closePractice(); return; }
   if (practiceMode) closePractice();
-  keys.clear();
+  resetMovementInput();
   if (bowSession) {
     const cushion = bowSession.cushion;
     const settled = cushion && Math.hypot(player.x - cushion.x, player.z - cushion.z) < .25;
@@ -1156,6 +1166,7 @@ function approachPondBench(bench, requestedSeat) {
   leavePondSeat();
   stopPagoda();
   stopBowing();
+  resetMovementInput();
   const distance = ({ x, z }) => Math.hypot(player.x - x, player.z - z);
   const candidates = bench.slots.filter(seatAvailable).sort((a, b) =>
     Number(b.id === requestedSeat) - Number(a.id === requestedSeat) || distance(a) - distance(b));
@@ -1163,6 +1174,7 @@ function approachPondBench(bench, requestedSeat) {
     if (!routeTo(seat.approach, true, () => {
       if (distance(seat.approach) > .55) return;
       if (!seatAvailable(seat)) { approachPondBench(bench); return; }
+      resetMovementInput();
       Object.assign(player, { x: seat.x, z: seat.z, angle: seat.angle, seat: seat.id, action: 'sit', pondSeatView: connected !== 'online' });
     })) continue;
     approachingPondSeat = true;
@@ -1245,6 +1257,7 @@ function interact() {
     else startPagoda();
   } else {
     stopPagoda();
+    resetMovementInput();
     const wasSeated = player.action === 'sit';
     stopTravel();
     stopBowing();
@@ -1311,6 +1324,17 @@ function updateLabels() {
   labels.end(revealedNames);
 }
 
+function canWalkManually() {
+  return Boolean(world && entry.hidden && !document.hidden && !panel.open && !practiceMode &&
+    !usingIncense() && !incensePending && !pondSeatById(player.seat));
+}
+
+function resetMovementInput() {
+  keys.clear();
+  lookPointer = undefined;
+  walkStick.reset();
+}
+
 function animate(now) {
   const dt = Math.min(.05, (now - (last || now)) / 1000);
   last = now;
@@ -1321,11 +1345,18 @@ function animate(now) {
     audio.setAmbience(nearPondWater(player.x, player.z, 4.5) || riverDistance(player.x, player.z) < 4.5 ? 'path' : 'maru');
   }
   if (!SOLO_MODE && now - lastPrayerSync > 60000) syncPrayerClock();
-  let dx = Number(keys.has('d') || keys.has('arrowright')) - Number(keys.has('a') || keys.has('arrowleft'));
-  let dz = Number(keys.has('s') || keys.has('arrowdown')) - Number(keys.has('w') || keys.has('arrowup'));
-  if (usingIncense() || pondSeatById(player.seat)) dx = dz = 0;
-  if (dx || dz) { stopPagoda(); stopTravel(); stopBowing(); }
-  else if (target) {
+  let dx = Number(keys.has('KeyD') || keys.has('ArrowRight')) - Number(keys.has('KeyA') || keys.has('ArrowLeft'));
+  let dz = Number(keys.has('KeyS') || keys.has('ArrowDown')) - Number(keys.has('KeyW') || keys.has('ArrowUp'));
+  const stick = walkStick.input;
+  const usingStick = !dx && !dz && stick.strength > 0;
+  if (usingStick) { dx = stick.x; dz = stick.z; }
+  if (!canWalkManually()) dx = dz = 0;
+  if (dx || dz) {
+    if (pagodaWalk) stopPagoda();
+    if (target) stopTravel();
+    if (bowSession || player.seat !== null || player.action === 'sit') stopBowing();
+    if (player.action !== 'walk') byId('hint').classList.add('dim');
+  } else if (target) {
     dx = target.x - player.x;
     dz = target.z - player.z;
     if (Math.hypot(dx, dz) < .15) {
@@ -1343,9 +1374,10 @@ function animate(now) {
   }
   if (dx || dz) {
     const length = Math.hypot(dx, dz);
-    const direction = world.walkVector && !target ? world.walkVector(dx, dz) : { x: dx / length, z: dz / length };
+    const direction = world.walkVector && !target ? world.walkVector(dx, dz, !usingStick) : { x: dx / length, z: dz / length };
     const limit = bounds();
-    const velocity = Math.min(3.4 * dt, target ? length : Infinity);
+    const speed = 3.4 * (usingStick && !target ? stick.strength : 1);
+    const velocity = Math.min(speed * dt, target ? length : Infinity);
     const desired = {
       x: Math.max(limit.minX, Math.min(limit.maxX, player.x + direction.x * velocity)),
       z: Math.max(limit.minZ, Math.min(limit.maxZ, player.z + direction.z * velocity)),
@@ -1406,8 +1438,7 @@ function start() {
 }
 
 function leave() {
-  keys.clear();
-  pointers.clear();
+  resetMovementInput();
   closePractice();
   totalBeads = 0;
   stopBowing();
@@ -1433,77 +1464,71 @@ function leave() {
   byId('enter').focus();
 }
 
-let dragging = false;
-let touchDistance;
-canvas.addEventListener('pointerdown', (event) => {
+function tapWorld(clientX, clientY) {
+  if (panel.open || practiceMode || usingIncense()) return;
+  if (world?.pickGuide?.(clientX, clientY)) {
+    if (occupiedWithAction() || pagodaWalk) return;
+    if (near?.id === 'guide') talkToGuide();
+    else goTo(world.guide.approach, true);
+    return;
+  }
+  const incense = world?.pickIncense?.(clientX, clientY);
+  if (incense === 'incense') { offerIncense(); return; }
+  if (incense === 'support') { byId('support').click(); return; }
+  const pondSeat = world?.pickPondSeat?.(clientX, clientY);
+  const bench = pondBenchForSeat(pondSeat);
+  if (bench && Math.hypot(player.x - bench.x, player.z - bench.z) <= 14) {
+    approachPondBench(bench, pondSeat);
+    return;
+  }
+  if (Math.hypot(player.x - BELL_CENTER.x, player.z - BELL_CENTER.z) <= 20 && world?.pickBell?.(clientX, clientY)) {
+    if (Math.hypot(player.x - BELL_APPROACH.x, player.z - BELL_APPROACH.z) <= BELL_REACH) {
+      if (!workState?.holding) strikeBell();
+    } else goTo(point('bell'), true);
+    return;
+  }
+  if (Math.hypot(player.x - PAGODA.x, player.z - PAGODA.z) <= PAGODA_REACH && world?.pickPagoda?.(clientX, clientY)) {
+    if (pagodaWalk) stopPagoda();
+    else startPagoda();
+    return;
+  }
+  const work = world?.pickWork?.(clientX, clientY);
+  if (work && (workState || SOLO_MODE)) {
+    const station = workStations().find(({ action, id }) => action === work || (work === 'gear' && id === 'work-gear'));
+    if (station) { useWorkStation(station); return; }
+  }
+  const peer = world?.pickPeer?.(clientX, clientY);
+  if (peer) {
+    revealedNames.set(peer, performance.now() + 2600);
+    return;
+  }
+  const destination = world?.moveTarget(clientX, clientY);
+  if (destination) goTo(destination);
+}
+
+canvas.addEventListener('pointerdown', event => {
+  if (event.pointerType === 'touch' || lookPointer) return;
   canvas.setPointerCapture(event.pointerId);
-  if (pointers.size === 0) dragging = false;
-  pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-  if (pointers.size > 1) dragging = true;
+  lookPointer = { id: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
 });
-canvas.addEventListener('pointermove', (event) => {
-  const previous = pointers.get(event.pointerId);
-  if (!previous) return;
-  const now = { x: event.clientX, y: event.clientY };
-  const dx = now.x - previous.x;
-  const dy = now.y - previous.y;
-  if (pointers.size > 1) {
-    pointers.set(event.pointerId, now);
-    const [a, b] = [...pointers.values()];
-    const distance = Math.hypot(a.x - b.x, a.y - b.y);
-    if (touchDistance) world?.zoom((touchDistance - distance) * 5);
-    touchDistance = distance;
-  } else if (dragging || Math.hypot(dx, dy) > 4) {
-    pointers.set(event.pointerId, now);
-    dragging = true;
-    world?.orbit(dx, dy);
-  }
+canvas.addEventListener('pointermove', event => {
+  if (event.pointerId !== lookPointer?.id) return;
+  const dx = event.clientX - lookPointer.x;
+  const dy = event.clientY - lookPointer.y;
+  if (!lookPointer.dragging && Math.hypot(dx, dy) <= 4) return;
+  lookPointer.dragging = true;
+  lookPointer.x = event.clientX;
+  lookPointer.y = event.clientY;
+  world?.orbit(dx, dy);
 });
-for (const type of ['pointerup', 'pointercancel']) canvas.addEventListener(type, (event) => {
-  const tracked = pointers.delete(event.pointerId);
-  touchDistance = undefined;
-  if (tracked && !dragging && type === 'pointerup') {
-    if (panel.open || practiceMode || usingIncense()) return;
-    if (world?.pickGuide?.(event.clientX, event.clientY)) {
-      if (occupiedWithAction() || pagodaWalk) return;
-      if (near?.id === 'guide') talkToGuide();
-      else goTo(world.guide.approach, true);
-      return;
-    }
-    const incense = world?.pickIncense?.(event.clientX, event.clientY);
-    if (incense === 'incense') { offerIncense(); return; }
-    if (incense === 'support') { byId('support').click(); return; }
-    const pondSeat = world?.pickPondSeat?.(event.clientX, event.clientY);
-    const bench = pondBenchForSeat(pondSeat);
-    if (bench && Math.hypot(player.x - bench.x, player.z - bench.z) <= 14) {
-      approachPondBench(bench, pondSeat);
-      return;
-    }
-    if (Math.hypot(player.x - BELL_CENTER.x, player.z - BELL_CENTER.z) <= 20 && world?.pickBell?.(event.clientX, event.clientY)) {
-      if (Math.hypot(player.x - BELL_APPROACH.x, player.z - BELL_APPROACH.z) <= BELL_REACH) {
-        if (!workState?.holding) strikeBell();
-      } else goTo(point('bell'), true);
-      return;
-    }
-    if (Math.hypot(player.x - PAGODA.x, player.z - PAGODA.z) <= PAGODA_REACH && world?.pickPagoda?.(event.clientX, event.clientY)) {
-      if (pagodaWalk) stopPagoda();
-      else startPagoda();
-      return;
-    }
-    const work = world?.pickWork?.(event.clientX, event.clientY);
-    if (work && (workState || SOLO_MODE)) {
-      const station = workStations().find(({ action, id }) => action === work || (work === 'gear' && id === 'work-gear'));
-      if (station) { useWorkStation(station); return; }
-    }
-    const peer = world?.pickPeer?.(event.clientX, event.clientY);
-    if (peer) {
-      revealedNames.set(peer, performance.now() + 2600);
-      return;
-    }
-    const destination = world?.moveTarget(event.clientX, event.clientY);
-    if (destination) goTo(destination);
-  }
-});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+  canvas.addEventListener(type, event => {
+    if (event.pointerId !== lookPointer?.id) return;
+    const tap = type === 'pointerup' && !lookPointer.dragging;
+    lookPointer = undefined;
+    if (tap) tapWorld(event.clientX, event.clientY);
+  });
+}
 canvas.addEventListener('wheel', (event) => { event.preventDefault(); world?.zoom(event.deltaY); }, { passive: false });
 
 let beadStart;
@@ -1525,13 +1550,26 @@ instrument.addEventListener('click', (event) => {
 });
 instrument.addEventListener('wheel', (event) => { if (practiceMode === 'beads') { event.preventDefault(); strike(Math.sign(event.deltaY) || 1); } }, { passive: false });
 
+// Physical codes survive IME composition and layout changes between down and up.
+// Fall back to the key value for keyboards that do not report a physical code.
+const movementKeyFallback = new Map(Object.entries({
+  w: 'KeyW', 'ㅈ': 'KeyW', a: 'KeyA', 'ㅁ': 'KeyA',
+  s: 'KeyS', 'ㄴ': 'KeyS', d: 'KeyD', 'ㅇ': 'KeyD',
+}));
+function movementCode(event) {
+  if (event.code && event.code !== 'Unidentified') return event.code;
+  return movementKeyFallback.get(event.key.toLowerCase()) ?? event.key;
+}
+
 document.addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   if (event.ctrlKey || event.metaKey || event.altKey) return;
+  const editing = event.target.isContentEditable || event.target.matches?.('input, select, textarea');
+  if (editing && (key !== 'escape' || event.isComposing)) return;
   if (key === 'escape') {
     event.preventDefault();
     if (event.repeat) return;
-    keys.clear();
+    resetMovementInput();
     if (panel.open) closePanel();
     else if (practiceMode) closePractice();
     else if (usingIncense() || incensePending) cancelIncense();
@@ -1550,10 +1588,11 @@ document.addEventListener('keydown', (event) => {
     }
     return;
   }
-  if (['input', 'select', 'textarea'].includes(event.target.tagName?.toLowerCase())) return;
-  if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+  const code = movementCode(event);
+  if (movementCodes.has(code)) {
     event.preventDefault();
-    if (!usingIncense() && (!event.repeat || keys.has(key))) keys.add(key);
+    if (canWalkManually() && (!event.repeat || keys.has(code))) keys.add(code);
+    return;
   }
   if (key === ' ' && event.target.closest('button')) return;
   const shortcut = ({ f: interact, 1: bow, e: bow, ' ': bow, 2: () => openPractice('beads'), 3: greet, 5: () => openPractice('moktak'), p: capture })[key];
@@ -1562,17 +1601,27 @@ document.addEventListener('keydown', (event) => {
     if (!event.repeat) shortcut();
   }
 });
-document.addEventListener('keyup', (event) => keys.delete(event.key.toLowerCase()));
-window.addEventListener('blur', () => keys.clear());
+document.addEventListener('keyup', (event) => keys.delete(movementCode(event)));
+window.addEventListener('blur', resetMovementInput);
+window.addEventListener('resize', resetMovementInput);
+document.addEventListener('focusin', event => {
+  if (event.target.isContentEditable || event.target.matches?.('input, select, textarea')) resetMovementInput();
+});
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && moktakAuto) setMoktakAuto(false);
+  if (document.hidden) {
+    resetMovementInput();
+    if (moktakAuto) setMoktakAuto(false);
+  }
   if (frame && !document.hidden) {
     trackPrayer();
     syncPrayerClock();
   }
   audio.setEnabled(sound && (!document.hidden || settings.background));
 });
-window.addEventListener('pagehide', () => presence?.close());
+window.addEventListener('pagehide', () => {
+  resetMovementInput();
+  presence?.close();
+});
 window.addEventListener('pageshow', (event) => { if (event.persisted && frame) join(); });
 
 byId('stop-travel').onclick = () => { stopPagoda(); stopTravel(); };
