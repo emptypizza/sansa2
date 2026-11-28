@@ -1,0 +1,14 @@
+{
+  "mode": "Node",
+  "chrome": "158.0.8127.38",
+  "input": "W+Space",
+  "observers": 1,
+  "frames": 93,
+  "observerHorizontalDistance": 2.659223388633478,
+  "transmittedApex": 0.9564622124951748,
+  "renderedBodyRise": 0.8787070864987677,
+  "shadowRelativeToGround": 0.009,
+  "finalPeerJumpHeight": 0.00008162477037394028,
+  "finalPeerNetworkHeight": 0,
+  "pageErrors": []
+}

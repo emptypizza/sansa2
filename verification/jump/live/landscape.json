@@ -1,0 +1,28 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "profile": "landscape",
+  "viewport": {
+    "width": 844,
+    "height": 390
+  },
+  "browser": "158.0.8127.38",
+  "checks": [
+    {
+      "name": "Right-thumb jump while holding the left stick",
+      "peakHeight": 0.961,
+      "renderedBodyAtPeak": 0.961,
+      "groundAtTakeoff": 0,
+      "groundAtLanding": 0,
+      "distance": 2.607
+    },
+    {
+      "name": "Touch jump after landing and releasing both thumbs",
+      "peakHeight": 0.961,
+      "renderedBodyAtPeak": 0.961,
+      "groundAtTakeoff": 0,
+      "groundAtLanding": 0,
+      "distance": 0
+    }
+  ],
+  "pageAndHttpErrors": []
+}

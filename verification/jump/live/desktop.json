@@ -1,0 +1,46 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "profile": "desktop",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "browser": "158.0.8127.38",
+  "checks": [
+    {
+      "name": "Standing Space jump and airborne re-press",
+      "peakHeight": 0.961,
+      "renderedBodyAtPeak": 0.961,
+      "groundAtTakeoff": 0,
+      "groundAtLanding": 0,
+      "distance": 0
+    },
+    {
+      "name": "Forward key and a fresh jump after landing",
+      "peakHeight": 0.961,
+      "renderedBodyAtPeak": 0.961,
+      "groundAtTakeoff": 0,
+      "groundAtLanding": 0,
+      "distance": 2.324
+    },
+    {
+      "name": "Airborne momentum after W release",
+      "coastingDistance": 2.154
+    },
+    {
+      "name": "Map walking continues over raised hall steps",
+      "peakHeight": 0.835,
+      "renderedBodyAtPeak": 0.835,
+      "groundAtTakeoff": 0,
+      "groundAtLanding": 0.442,
+      "distance": 1.984
+    },
+    {
+      "name": "Cushion and both existing bow controls"
+    },
+    {
+      "name": "Map button, prayer-bead Space and invitation textarea Space"
+    }
+  ],
+  "pageAndHttpErrors": []
+}
