@@ -1,0 +1,50 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "profile": "landscape",
+  "viewport": {
+    "width": 844,
+    "height": 390
+  },
+  "browser": "158.0.8127.38",
+  "deviceScaleFactor": 1,
+  "checks": [
+    {
+      "name": "floating origin, dead zone, analog strength and release",
+      "slow": 1.0866228540425584,
+      "full": 3.3434549355320873,
+      "layout": {
+        "centerX": 203,
+        "centerY": 230,
+        "thumbX": 203,
+        "thumbY": 182,
+        "hits": [],
+        "scroll": 844
+      }
+    },
+    {
+      "name": "diagonal cap, dual-thumb orbit while walking and cancellation",
+      "diagonal": 3.3425737265415227,
+      "cameraTurnDegrees": 12.332302747394559
+    },
+    {
+      "name": "two-finger pinch without walking",
+      "avatarPixelHeight": [
+        109.24966576888826,
+        151.40412987345357
+      ]
+    },
+    {
+      "name": "right-only camera drag",
+      "viewShift": 95.71769906684489
+    },
+    {
+      "name": "trusted blur clears held stick without a tap"
+    },
+    {
+      "name": "tap-to-walk, joystick approach, guide route cancellation, practice and focus",
+      "focus": "beads"
+    }
+  ],
+  "apiRequests": 0,
+  "pageAndHttpErrors": []
+}

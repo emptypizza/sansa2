@@ -168,7 +168,21 @@ async function route() {
   assert.equal(await page.getAttribute('#sound', 'aria-pressed'), 'false');
   const start = await getState();
   assert.ok(start.guide?.visible, 'Guide appears in opening frame');
-  await aim(start.guideGround);
+  if (task === 'route-manual') {
+    if (mobile) {
+      const point = { id: 1, x: 90, y: viewport.height * .68 };
+      await client.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+      await client.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ ...point, x: point.x - 12, y: point.y - 60 }] });
+    } else {
+      await client.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', code: 'KeyW', key: 'ㅈ', windowsVirtualKeyCode: 87 });
+    }
+    await wait(() => window.walkRead().near === 'guide', null, 7000);
+    if (mobile) await client.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    else await client.send('Input.dispatchKeyEvent', { type: 'keyUp', code: 'KeyW', key: 'w', windowsVirtualKeyCode: 87 });
+    await wait(() => window.walkRead().action === 'idle');
+    assert.equal((await getState()).travelling, false);
+    record('manual walk from the entrance to Dodam', { input: mobile ? 'touch stick' : 'ㅈ / KeyW' });
+  } else await aim(start.guideGround);
   await wait(() => window.walkRead().near === 'guide');
   await idleTravel();
   const guidePosition = await getState();

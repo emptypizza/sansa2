@@ -1,0 +1,116 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "profile": "desktop",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "deviceScaleFactor": 1,
+  "browser": "158.0.8127.38",
+  "renderer": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+  "checks": [
+    {
+      "name": "manual walk from the entrance to Dodam",
+      "details": {
+        "input": "ㅈ / KeyW"
+      }
+    },
+    {
+      "name": "greeting completes before guide interaction"
+    },
+    {
+      "name": "hall eave orbit and wheel",
+      "details": {
+        "avatar": {
+          "x": 720.0238266873941,
+          "y": 576.4158312129014,
+          "visible": true
+        }
+      }
+    },
+    {
+      "name": "guide round trip, cancel, hall cushion, bow and bead",
+      "details": {
+        "closedFocus": "world",
+        "cushion": 21
+      }
+    },
+    {
+      "name": "pond route, photo download and stand",
+      "details": {
+        "seat": 104,
+        "pixelWidth": 1440,
+        "pixelHeight": 900,
+        "bytes": 1473039
+      }
+    },
+    {
+      "name": "southern river bridge",
+      "details": {
+        "samples": 114,
+        "crossings": {
+          "south": 15
+        },
+        "waterOffBridge": 0
+      }
+    },
+    {
+      "name": "pagoda circling and stop, greet, moktak, audio",
+      "details": {
+        "chantTrack": [
+          {
+            "readyState": 4,
+            "playing": true,
+            "time": 0.885333
+          }
+        ],
+        "files": [
+          [
+            "/sansa2/assets/temple-chant.mp3",
+            206
+          ],
+          [
+            "/sansa2/assets/moktak.mp3",
+            200
+          ]
+        ]
+      }
+    },
+    {
+      "name": "guide reached by arrow key, sustained side and back movement",
+      "details": {
+        "maxTurnDegrees": 0.8
+      }
+    },
+    {
+      "name": "re-entry and refresh",
+      "details": {
+        "apiRequests": 0,
+        "pageErrors": 0,
+        "failedResources": 0
+      }
+    }
+  ],
+  "assets": [
+    {
+      "path": "/sansa2/assets/hall-mural.jpg",
+      "status": 200
+    },
+    {
+      "path": "/sansa2/assets/bodhisattva.glb",
+      "status": 200
+    },
+    {
+      "path": "/sansa2/assets/buddha.glb",
+      "status": 200
+    },
+    {
+      "path": "/sansa2/assets/temple-chant.mp3",
+      "status": 206
+    },
+    {
+      "path": "/sansa2/assets/moktak.mp3",
+      "status": 200
+    }
+  ]
+}

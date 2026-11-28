@@ -1,0 +1,14 @@
+{
+  "mode": "Node",
+  "chrome": "158.0.8127.38",
+  "instance": 12,
+  "sessions": 2,
+  "mobileViewport": {
+    "width": 390,
+    "height": 844
+  },
+  "observedWalk": true,
+  "observedIdleAfterRelease": true,
+  "distance": 1.3035599999999954,
+  "pageErrors": []
+}

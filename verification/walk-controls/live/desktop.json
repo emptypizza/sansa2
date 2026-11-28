@@ -1,0 +1,51 @@
+{
+  "url": "https://emptypizza.github.io/sansa2/",
+  "profile": "desktop",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "browser": "158.0.8127.38",
+  "deviceScaleFactor": 1,
+  "checks": [
+    {
+      "name": "Korean WASD and English/Korean release changes",
+      "motions": {
+        "KeyW": {
+          "dx": -0.10690331220546145,
+          "dz": -1.0143824140034639
+        },
+        "KeyS": {
+          "dx": 0.11285426325156545,
+          "dz": 1.0708497017163232
+        },
+        "KeyA": {
+          "dx": -1.070849701716328,
+          "dz": 0.11285426325155612
+        },
+        "KeyD": {
+          "dx": 1.0705115742449909,
+          "dz": -0.11281862881416416
+        }
+      }
+    },
+    {
+      "name": "IME Process key and trusted window blur stop"
+    },
+    {
+      "name": "W plus Up independently release",
+      "stillMoved": 1.076777776501612
+    },
+    {
+      "name": "map focus and held key release",
+      "panel": false,
+      "focus": "places"
+    },
+    {
+      "name": "invitation textarea preserves Hangul composition",
+      "text": "ㅈㅁㄴㅇ산사"
+    }
+  ],
+  "apiRequests": 0,
+  "pageAndHttpErrors": []
+}

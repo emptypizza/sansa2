@@ -35,7 +35,7 @@ cp -R public/. "$staging_dir/sansa2/"
 python3 -m http.server 4174 --bind 127.0.0.1 --directory "$staging_dir"
 ```
 
-[로컬 정적 산사](http://127.0.0.1:4174/sansa2/) · [조사와 플레이 검증 기록](verification/first-walk/README.md)
+[로컬 정적 산사](http://127.0.0.1:4174/sansa2/) · [첫 산책 조사와 플레이 기록](verification/first-walk/README.md) · [한글 키보드와 모바일 조이스틱 검증](verification/walk-controls/README.md)
 
 ## 조작
 

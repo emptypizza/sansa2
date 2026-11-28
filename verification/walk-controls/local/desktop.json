@@ -1,0 +1,51 @@
+{
+  "url": "http://127.0.0.1:4174/sansa2/",
+  "profile": "desktop",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "browser": "158.0.8127.38",
+  "deviceScaleFactor": 1,
+  "checks": [
+    {
+      "name": "Korean WASD and English/Korean release changes",
+      "motions": {
+        "KeyW": {
+          "dx": -0.1187695798602677,
+          "dz": -1.1269788619578485
+        },
+        "KeyS": {
+          "dx": 0.11278299437676198,
+          "dz": 1.070173446773655
+        },
+        "KeyA": {
+          "dx": -1.0705115742449927,
+          "dz": 0.11281862881416416
+        },
+        "KeyD": {
+          "dx": 1.0705115742449918,
+          "dz": -0.1128186288141606
+        }
+      }
+    },
+    {
+      "name": "IME Process key and trusted window blur stop"
+    },
+    {
+      "name": "W plus Up independently release",
+      "stillMoved": 1.0767773726277872
+    },
+    {
+      "name": "map focus and held key release",
+      "panel": false,
+      "focus": "places"
+    },
+    {
+      "name": "invitation textarea preserves Hangul composition",
+      "text": "ㅈㅁㄴㅇ산사"
+    }
+  ],
+  "apiRequests": 0,
+  "pageAndHttpErrors": []
+}
